@@ -4,7 +4,7 @@ Control a Fire TV from your Mac, and see its screen while you do. Click on what 
 
 ![The TV's picture in a window, with the remote next to it](docs/demo.png)
 
-**Try it without a TV:** open [docs/demo.html](docs/demo.html), click GitHub's download button, and open the file in a browser. It is the app's real page with a drawn TV inside, and it connects to nothing.
+**Try it without a TV:** open [the demo](https://yegor689.github.io/couch-remote/demo.html). It is the app's real page with a drawn TV inside, and it connects to nothing.
 
 ## What it does
 
@@ -27,8 +27,8 @@ Control a Fire TV from your Mac, and see its screen while you do. Click on what 
 
 | On | What |
 |---|---|
-| **TCL Fire TV, Fire OS 14** | The TV it was made on. The version this one grew out of is in daily use there: picture, clicking, typing, apps, inputs and scripts, with nearly the same code. The setup and the choice of remotes are new here and haven't been tried on it. |
-| **Google's Android TV 14 emulator** | The setup, the picture, the remotes and opening apps |
+| **TCL Fire TV, Fire OS 14** | The TV it was made on. The version this one grew out of is in daily use there, with nearly the same code. The setup, the picture, the remotes, the app buttons and clicking in Fire TV's Settings were also checked with this version. |
+| **Google's Android TV 14 emulator** | The setup from the start, with the TV's Allow question; the picture, the remotes and opening apps |
 | **Other Fire TVs, sticks and Cubes** | Nobody has tried them yet. They should work. |
 | **Other Android TVs** | Not what this is for. The picture, the keys and apps may work, but the parts made for Fire TV's own screens won't. |
 
