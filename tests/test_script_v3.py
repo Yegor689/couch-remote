@@ -222,7 +222,7 @@ async def record_tests():
     pw[0] = None
     got = await record(*text("hunter2"))
     check("record: nor when the TV can't say", len(got) == 1 and "hunter" not in got[0], got)
-    got = await record({"t": "app", "a": "youtube"}, {"t": "system", "a": "settings"}, {"t": "launch", "p": "a.yt"},
+    got = await record({"t": "launch", "p": "com.amazon.firetv.youtube"}, {"t": "system", "a": "settings"}, {"t": "launch", "p": "a.yt"},
                        {"t": "input", "id": "i2"}, {"t": "closeapp"}, {"t": "audio", "mode": "off"})
     check("record: apps, System, inputs, sound", got[1:] == ['open "Settings"', 'open "YouTube"', "input hdmi 2", "close", "sound tv"], got)
     got = await record({"t": "touch", "a": 0, "x": 100, "y": 400}, .1, {"t": "touch", "a": 2, "x": 100, "y": 200}, .4,

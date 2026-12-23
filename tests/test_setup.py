@@ -10,6 +10,7 @@ the TV, and that its address is saved by itself. The page's steps run in node.
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -282,14 +283,29 @@ while read -r line; do echo "s_glBindAttribLocation: bind attrib 0 name position
     await asyncio.sleep(0.1)   # (lets its pipes close before the loop does)
 
 
+def test_remotes():
+    """The remote a TV came with, from what it says about itself."""
+    for name, out, want in (("a TCL TV", "AFTX1\nTCL/a/b:14/c\n4", "full"), ("another TV", "AFTX2\nHisense/a\n3", "pro"),
+                            ("a 2023 4K stick", "AFTKM\nAmazon/a\n0", "apps"), ("the first Cube", "AFTA\nAmazon/a\n0", "basic"),
+                            ("a known stick is never taken for a TV", "AFTMM\nTCL/a\n1", "simple"),
+                            ("an unknown stick", "AFTX3\nAmazon/a\n0", "simple"), ("no answer", "", "simple"),
+                            ("no count", "AFTX4\nTCL/a\nCan't find service", "simple")):
+        check("remote of " + name, fr.remote_of(out)[0] == want, fr.remote_of(out))
+    page = fr.PAGE
+    names = set(re.findall(r"^  (\w+): \[\"[^\"]+\", \[", page[page.index("const REMOTES = {"):page.index("const icon = ")], re.M))
+    check("the server only names remotes the page has", names >= set(fr.MODEL_REMOTES.values()) | {"full", "pro", "simple"}, names)
+
+
 def test_page():
     node = shutil.which("node")
     if not node:
         print("SKIP the page's steps: node not found")
         return
     src = open(os.path.join(HERE, "..", "firetv_remote.py"), encoding="utf-8").read()
-    js = src[src.index("let su = null, suView"):src.index("function showSetup()")]
-    r = subprocess.run([node, "-e", "const escHtml = s => String(s).replace(/</g, '&lt;');" + js + r"""
+    js = (src[src.index("const KEY = {"):src.index('let drawn = "";')]
+          + src[src.index("let su = null, suView"):src.index("function showSetup()")])
+    r = subprocess.run([node, "-e", "const escHtml = s => String(s).replace(/</g, '&lt;'), ICONS = {}, sent = [], picked = [], store = {};"
+                        "const localStorage = {getItem: k => k in store ? store[k] : null}, send = m => sent.push(m.p), pickApp = n => picked.push(n);" + js + r"""
       const base = {adb:true, busy:"", text:"", err:"", found:null, asking:false, tv:"", home:"", tailscale:"", live:false, ts:{}};
       const open = h => (h.match(/class="st now"[^]*?<b>(.*?)<\/b>/) || [])[1];
       const say = (n, ok, d) => console.log((ok ? "PASS " : "FAIL ") + n + (ok ? "" : "  (" + d + ")"));
@@ -307,9 +323,22 @@ def test_page():
       say("TV has it: open it there", away({ts:{mac:"on", tv:true, addr:""}}).includes('data-a="tstvopen"'));
       say("other account: says so", away({ts:{mac:"on", tv:true, addr:"100.64.0.10", reach:false}}).includes("same account"));
       say("done", away({tailscale:"100.64.0.10:5555", ts:{mac:"on", tv:true, addr:"100.64.0.10", reach:true}}).includes("<b>Ready</b>"));
+
+      // the remotes
+      const all = Object.keys(REMOTES), keys = h => (h.match(/data-(k|act|slot)=/g) || []).length;
+      say("every remote has arrows, OK, Back, Home and Menu", all.every(r => [19, 20, 21, 22, 23, 4, 3, 82].every(k => remoteHtml(r).includes(`data-k="${k}"`))));
+      say("only keys that exist", all.every(r => !remoteHtml(r).includes("undefined")));
+      say("no key is on a remote twice", all.every(r => { const k = remoteHtml(r).match(/data-(k|act|slot)="[^"]+"/g); return new Set(k).size === k.length; }));
+      say("a preview's keys do nothing", all.every(r => keys(remoteHtml(r)) > 11 && keys(remoteHtml(r, false)) === 0));
+      say("the TV's own remote, until another is chosen", (fits = "pro", remoteName()) === "pro" && (store.remote = "basic", remoteName()) === "basic" && (store.remote = "gone", remoteName()) === "pro");
+      onTv = new Set(["com.amazon.avod", "com.netflix.ninja"]);
+      [0, 1, 2, 4].forEach(pressApp);
+      say("app buttons: Prime Video's other package, and choosing for a missing or empty one",
+          sent.join() === "com.amazon.avod,com.netflix.ninja" && picked.join() === "2,4", sent + " / " + picked);
+      say("last step names the remote", (store.remote = "simple", tv({tv:"x"}, 1, 1)).includes("Your remote: <b>Simple</b>"));
     """], capture_output=True, text=True, timeout=30)
     print(r.stdout, end="")
-    check("the page's steps", r.returncode == 0 and "FAIL" not in r.stdout and r.stdout.count("PASS") == 12, r.stderr[-400:])
+    check("the page's steps", r.returncode == 0 and "FAIL" not in r.stdout and r.stdout.count("PASS") == 19, r.stderr[-400:])
 
 
 async def main():
@@ -322,6 +351,7 @@ async def main():
     await test_chatty_tv()
 
 asyncio.run(main())
+test_remotes()
 test_page()
 shutil.rmtree(TMP, ignore_errors=True)
 print("all passed" if not failures else f"{failures} FAILED")

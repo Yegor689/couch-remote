@@ -9,7 +9,7 @@ const demo = (() => {
   const g = tv.getContext("2d");
   const APPS = [["Movies", "#d1495b"], ["Music", "#7b5cd6"], ["Photos", "#2f9e8f"], ["Weather", "#3b82c4"], ["Games", "#d98324"], ["Radio", "#8a5a83"]];
   const SHOWS = [["Harbor Lights", "#25506e"], ["The Long Orbit", "#4a3b78"], ["Bread & Salt", "#8a5a2b"], ["Quiet Forest", "#2d6047"], ["Night Bus", "#5b2d44"]];
-  const KEY_APPS = { netflix: "Netflix", prime: "Prime Video", youtube: "YouTube", disney: "Disney+" };
+  const KEY_APPS = { "com.netflix.ninja": "Netflix", "com.amazon.firebat": "Prime Video", "com.amazon.firetv.youtube": "YouTube", "com.disney.disneyplus": "Disney+" };
   const TOP = ["Search", "Home", "Settings"];
   const SET = ["Network", "Display & Sounds", "Applications", "My Fire TV", "Accessibility", "Help"];
   let sock = null, screen = "home", row = 0, col = 0, app = null, query = "", playing = true, at = 0.2, vol = 20, muted = false,
@@ -170,6 +170,8 @@ const demo = (() => {
   }
   function skip() { job++; connected = true; setupState = { ...NONE, ts: { mac: "none", tv: false, addr: "" } }; setupMsg({}); online(); closeSetup(); }
 
+  const nameOf = p => KEY_APPS[p] || (APPS.find(a => "demo.app." + a[0].toLowerCase() === p) || [""])[0];
+
   // ---- a few script commands
   const KEYNAMES = { up: 19, down: 20, left: 21, right: 22, ok: 23, home: 3, back: 4, play: 85, sleep: 223, mute: 164 };
   async function run(src) {
@@ -191,18 +193,17 @@ const demo = (() => {
   function click(x, y) { const b = boxes().find(b => x >= b[2] && x <= b[2] + b[4] && y >= b[3] && y <= b[3] + b[5]);
     if (screen === "app") ok(); else if (b) { row = b[0]; col = b[1]; scale = 0; move(); setTimeout(ok, 160); } }
   function record(m) { const n = Object.keys(KEYNAMES).find(k => KEYNAMES[k] === m.c);
-    const line = m.t === "enter" ? "ok" : m.t === "key" ? n : m.t === "text" ? `type "${m.s}"` : m.t === "app" ? `open "${KEY_APPS[m.a]}"` : ""; if (line) say({ t: "rec", line }); }
+    const line = m.t === "enter" ? "ok" : m.t === "key" ? n : m.t === "text" ? `type "${m.s}"` : m.t === "launch" ? `open "${nameOf(m.p)}"` : ""; if (line) say({ t: "rec", line }); }
 
   let turn = 0;
   function on(m) {
     if (rec) record(m);
-    const input = ["key", "enter", "text", "click", "wheel", "app", "search", "launch", "system", "input", "touch"].includes(m.t);
+    const input = ["key", "enter", "text", "click", "wheel", "search", "launch", "system", "input", "touch"].includes(m.t);
     if (input && !connected) return;
     if (m.t === "key") key(m.c); else if (m.t === "enter") key(23); else if (m.t === "text") { if (!asleep) type(m.s); }
     else if (m.t === "click") click(m.x, m.y);
     else if (m.t === "wheel") { turn += m.dy || 0; if (Math.abs(turn) > 60) { step(0, turn > 0 ? 1 : -1); turn = 0; } }
-    else if (m.t === "app") open(KEY_APPS[m.a]);
-    else if (m.t === "launch") open((APPS.find(a => "demo.app." + a[0].toLowerCase() === m.p) || [""])[0]);
+    else if (m.t === "launch") open(nameOf(m.p));
     else if (m.t === "search") { wake(); query = ""; go("search"); }
     else if (m.t === "system") { wake(); if (m.a === "settings" || m.a === "quick") go("settings"); else say({ t: "nav", m: "Not on the pretend TV" }); }
     else if (m.t === "input") { wake(); go("hdmi"); }
@@ -229,7 +230,7 @@ const demo = (() => {
   class Pretend {
     constructor() { sock = this; this.readyState = 0; setTimeout(() => { this.readyState = 1; this.onopen(); this.hello(); }, 60); }
     send(s) { on(JSON.parse(s)); }
-    hello() { say({ t: "hello", run: "demo" }); say({ t: "apps", installed: Object.keys(KEY_APPS) }); say({ t: "quality", q: quality }); say({ t: "stills", on: true });
+    hello() { say({ t: "hello", run: "demo" }); say({ t: "apps", remote: "full", installed: [...Object.keys(KEY_APPS), ...APPS.map(a => "demo.app." + a[0].toLowerCase())] }); say({ t: "quality", q: quality }); say({ t: "stills", on: true });
       say({ t: "shortdelay", on: true, fast: true }); say({ t: "audio", mode: audio }); setupState.ts = { mac: "none", tv: false, addr: "" }; setupMsg({}); online();
       if (location.hash === "#setup") setTimeout(fresh, 100); }
   }
@@ -241,7 +242,7 @@ const demo = (() => {
 addEventListener("DOMContentLoaded", () => {
   const bar = document.createElement("div"); bar.id = "demobar";
   bar.innerHTML = '<span><b>Demo.</b> The TV is only drawn, and nothing leaves this page.</span><button></button>';
-  const b = bar.querySelector("button"), label = () => b.textContent = suView ? "Skip the setup" : "Try the setup";
-  b.onclick = () => { suView ? demo.skip() : demo.fresh(); setTimeout(label, 50); };
+  const b = bar.querySelector("button"), label = () => b.textContent = !demo.state().connected ? "Skip the setup" : "Try the setup";
+  b.onclick = () => { !demo.state().connected ? demo.skip() : demo.fresh(); setTimeout(label, 50); };
   document.body.append(bar); setInterval(label, 300);
 });

@@ -624,8 +624,16 @@ async def wake_key_tests():
     fr.Web.on_message(web, {"t": "key", "c": fr.KC_LIVE_TV})
     await d.more_tasks["launch"]
     check("Live TV asleep: wake, then the key", order == ["wake"] and d.keys == [fr.KC_LIVE_TV], (order, d.keys))
+    d.keys.clear()
+    d.tv_asleep, d.model_keys = False, fr.MODEL_KEYS["AFTKM"]
+    for code in (fr.KC_LIVE_TV, fr.KC_RECENTS, 3):
+        fr.Web.on_message(web, {"t": "key", "c": code})
+    check("a stick's own codes for Live TV and Recent apps", d.keys == [300, 307, 3], d.keys)
+    d.tv_asleep = True
     order.clear()
-    d.all_apps = [{"p": p, "l": p} for p in ("a.a", "b.b", "c.c")]
+    d.all_apps, d.installed = [{"p": p, "l": p} for p in ("a.a", "c.c")], {"b.b"}   # (b: on the TV, not listed yet)
+    d.launch("not.there")
+    check("an app that isn't on the TV is never started", not order and "launch" not in {k for k, t in d.more_tasks.items() if not t.done()})
     for p in ("a.a", "b.b", "c.c"):
         d.launch(p)
     await d.more_tasks["launch"]
