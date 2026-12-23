@@ -44,7 +44,7 @@ The app then guides you through the rest:
 3. **Finding the TV** on your network.
 4. **Allowing this Mac**. The TV asks once.
 
-The remote that suits your Fire TV is picked for you. **Remote** in the settings changes it, and a right-click on an app button puts another app there:
+The remote that suits your Fire TV is picked for you. **Change remote**, at the bottom of the remote, switches to another, and a right-click on an app button puts another app there:
 
 ![The five remotes](docs/remotes.png)
 
