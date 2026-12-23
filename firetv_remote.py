@@ -5030,6 +5030,9 @@ PAGE = r"""<!DOCTYPE html>
             repeating-linear-gradient(90deg, rgba(255,255,255,.018) 0 1px, rgba(0,0,0,.025) 1px 3px),
             linear-gradient(180deg, #2b2c30 0%, #1d1e21 55%, #19191c 100%);
           box-shadow: 0 18px 40px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.07), inset 0 -2px 6px rgba(0,0,0,.5); }
+  .swap { align-self:center; margin:1px 0 -12px; padding:7px 14px; border-radius:14px; border:1px solid #454a55; background:none;
+          color:#c3c8d1; font:600 11.5px/1 inherit; cursor:pointer; }
+  .swap:hover { color:#fff; border-color:#6a7180; background:rgba(255,255,255,.05); }
   .body .row { display:flex; justify-content:space-between; align-items:center; }
   .body .row.c { justify-content:center; }
   svg.i { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
@@ -5304,8 +5307,7 @@ PAGE = r"""<!DOCTYPE html>
           <button data-r="home">Home network</button><button data-r="tailscale">Tailscale</button></div></div>
         <div class="srow"><span>Setup</span>
           <div class="seg"><button data-setup="tv" title="Connect another TV, or this one at its new address">TV</button><button
-            data-setup="away" title="Reach the TV away from home">Tailscale</button><button
-            data-setup="remotes" title="Another remote, or other app buttons">Remote</button></div></div>
+            data-setup="away" title="Reach the TV away from home">Tailscale</button></div></div>
         <div class="sect">Picture</div>
         <div class="srow"><span>Size</span>
           <div id="quality" class="seg" title="The TV encodes video in software: smaller pictures move more smoothly.">
@@ -6274,7 +6276,8 @@ function remoteHtml(name, live = true) {
     const up = String(row[0]).startsWith("^");   // ^: this row reaches up into the one above
     const r = up ? [row[0].slice(1), ...row.slice(1)] : row;
     if (r[0] === "ring") return key("ring", r);
-    return `<div class="row${r.length === 1 ? " c" : ""}"${up ? ' style="margin-top:-30px"' : ""}>${r.map(k => key(k, r)).join("")}</div>`; }).join("") + `</div>`;
+    return `<div class="row${r.length === 1 ? " c" : ""}"${up ? ' style="margin-top:-30px"' : ""}>${r.map(k => key(k, r)).join("")}</div>`; }).join("")
+    + (live ? '<button class="swap" title="Another remote, or other app buttons">Change remote</button>' : "") + `</div>`;
 }
 let drawn = "";
 function drawRemote() {
@@ -6283,6 +6286,7 @@ function drawRemote() {
   drawn = html; stopAllRepeats(); stopRepeats.clear();
   $("body").innerHTML = html;
   $("body").querySelectorAll("[data-k], [data-act], [data-slot]").forEach(bindKey);
+  $("body").querySelector(".swap").onclick = () => openSetup("remotes");
   $("body").querySelectorAll("[data-slot]").forEach(b => b.oncontextmenu = e => { e.preventDefault(); pickApp(+b.dataset.slot); });
   fitRemote();
 }
