@@ -1,6 +1,12 @@
 # Couch Remote
 
-A Mac remote with live picture for Fire TV. You see the TV in a window, click on it, type with the Mac's keyboard, and use a remote drawn next to it. Nothing has to be installed on the TV.
+Control a Fire TV from your Mac, and see its screen while you do. Click on what you see, type with the Mac's keyboard, or use the remote drawn next to the picture. No app to install on the TV, and no account.
+
+![The TV's picture in a window, with the remote next to it](docs/demo.png)
+
+**Try it without a TV:** open [docs/demo.html](docs/demo.html), click GitHub's download button, and open the file in a browser. It is the app's real page with a drawn TV inside, and it connects to nothing.
+
+## What it does
 
 - **Live picture**, about 17 frames a second at 1080p, 35 at 720p and 45 at 540p (measured on a TCL Fire TV while scrolling)
 - **Click what you see**, also on Fire TV's own screens, which don't take touches
@@ -12,16 +18,21 @@ A Mac remote with live picture for Fire TV. You see the TV in a window, click on
 - **Scripts** such as `home; open "Netflix"`, from the app or from Terminal, with a recorder
 - **Away from home** through [Tailscale](https://tailscale.com), if you want it
 
-![Couch Remote with the demo's drawn TV](docs/demo.png)
-
-**Try it without a TV:** download [docs/demo.html](docs/demo.html) and open it in a browser. It is the app's real page with a drawn TV inside, and it connects to nothing. **Try the setup** in it shows how connecting a TV goes.
-
 ## What you need
 
-- A Mac with macOS 14 or newer
+- A Mac with macOS 14 or newer, on the same network as the TV
 - A Fire TV with Fire OS. **Fire TV sticks with Vega OS (such as the 4K Select) don't work**: they don't run Android.
 
-It was made for and tested with one TV, a TCL Fire TV with Fire OS 14. The setup and the picture were also tested on Google's Android TV 14 emulator. Other Fire TVs should work, but nobody has tried them yet. If you do, please open an issue and say how it went.
+### What has been tested
+
+| On | What |
+|---|---|
+| **TCL Fire TV, Fire OS 14** | The TV it was made on. The version this one grew out of is in daily use there: picture, clicking, typing, apps, inputs and scripts, with nearly the same code. The setup and the choice of remotes are new here and haven't been tried on it. |
+| **Google's Android TV 14 emulator** | The setup, the picture, the remotes and opening apps |
+| **Other Fire TVs, sticks and Cubes** | Nobody has tried them yet. They should work. |
+| **Other Android TVs** | Not what this is for. The picture, the keys and apps may work, but the parts made for Fire TV's own screens won't. |
+
+If you try it on another Fire TV, please [open an issue](../../issues) and say how it went, also when it just works.
 
 ## Install
 
@@ -44,21 +55,43 @@ The app then guides you through the rest:
 3. **Finding the TV** on your network.
 4. **Allowing this Mac**. The TV asks once.
 
-The remote that suits your Fire TV is picked for you. **Change remote**, at the bottom of the remote, switches to another, and a right-click on an app button puts another app there:
+To update, run `git pull` and `./install` again in the `couch-remote` folder. To remove everything, run `./uninstall` there.
+
+## Using it
+
+| On the Mac | On the TV |
+|---|---|
+| Click | Selects what you clicked |
+| Right-click, or Esc | Back |
+| Arrow keys, Enter | Move, OK |
+| Two-finger scroll, or drag | Scrolls or swipes |
+| Letters, ⌘V | Types or pastes |
+| ⌃H, ⌃M | Home, Menu |
+
+**The remote** that suits your Fire TV is picked for you. **Change remote**, at the bottom of it, switches to another. Right-click an app button to put another app there.
 
 ![The five remotes](docs/remotes.png)
 
-To use it away from home, click **Tailscale** in the settings. That downloads Tailscale for the Mac, installs it on the TV, and connects the two. You sign in to Tailscale yourself.
+**More**, above the remote, has all apps and inputs, the TV's details, and scripts.
 
-To update, run `git pull` and `./install` again. To remove everything, run `./uninstall`.
+**Away from home:** click the sliders icon above the picture, then **Tailscale**. That downloads Tailscale for the Mac, installs it on the TV, and connects the two. You sign in to Tailscale yourself.
+
+## If something doesn't work
+
+- **The TV isn't found:** check that ADB debugging is on, and that the Mac and the TV are on the same network. macOS may also ask to let Couch Remote use the local network; the switch is in System Settings, Privacy & Security, Local Network.
+- **The TV doesn't ask, or you chose Cancel:** click **Ask again** in the setup.
+- **"Can't reach the TV" after it worked before:** the router probably gave the TV a new address. Click **Find it again**.
+- **The picture is black:** the app says why if it knows. Copy-protected video always is; see below.
+- **Anything else:** run `dev/log 1h` in the `couch-remote` folder right after it happens, and put the result in an [issue](../../issues). It never contains what you typed, only how long it was, but it does name the apps you opened, so read it first.
 
 ## Good to know
 
 - **Copy-protected video stays black** in the window, for example Prime Video, live TV and AirPlay. The remote's buttons still work.
+- **Nothing is sent to anyone.** The app talks to your TV, and only goes online when you click to download ADB or Tailscale. A small server runs in the background from login; it only listens on your Mac, and only answers the app.
+- **On the TV** it leaves a few small files (under 2 MB) in the folder for temporary files. `./uninstall` removes them if the TV is reachable.
 - **ADB debugging** lets any computer you allow control the TV. Only choose Allow for your own, and turn it off if you stop using this.
 - **The TV does some work** to send its picture. That stops when the window is hidden, and the connection ends 30 seconds after you close it.
 - **Channel, input and Live TV buttons** are for TVs. On a stick some do nothing.
-- A small server runs in the background from login. It only listens on your Mac, and only answers the app.
 
 ## Scripts from Terminal
 
