@@ -40,7 +40,7 @@ else
   mkdir -p "$DEST"
   chmod 700 "$DEST"
   # Only the program: your settings, scripts and token there stay as they are.
-  for f in firetv_remote.py ftv ftvr-helper.jar ftvr-x264 scrcpy-server-v5.1 LICENSE NOTICE.md; do
+  for f in firetv_remote.py ftv ftvr-helper.jar ftvr-x264 ftvr-x264-64 scrcpy-server-v5.1 LICENSE NOTICE.md; do
     cp "$f" "$DEST/$f"
   done
   cp -R licenses "$DEST/"

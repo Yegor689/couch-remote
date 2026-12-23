@@ -1036,6 +1036,13 @@ async def copy_tests():
                               ("a new encoder", sums[0] + sums[1], names[2:]), ("none", "", names)):
         got = await copied(there)
         check(f"copying, {name}: {want or 'nothing'}", got == want, got)
+    big = os.path.basename(fr.ENCODER64)
+    for name, there, want in (("a 32-bit TV", sums[0] + sums[1] + "armeabi-v7a,armeabi\n", names[2:]),
+                              ("a 64-bit TV", sums[0] + sums[1] + "arm64-v8a\n", [big]),
+                              ("a 64-bit TV with the other encoder", "".join(sums) + "arm64-v8a,armeabi-v7a\n", [big]),
+                              ("a 64-bit TV with its own", sums[0] + sums[1] + fr.file_md5(fr.ENCODER64) + "  x\narm64-v8a\n", [])):
+        got = await copied(there)
+        check(f"the encoder for {name}", got == want, got)
 
 
 def options_tests():
