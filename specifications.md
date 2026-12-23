@@ -433,7 +433,7 @@ The same with Android's encoder (the fallback), `dev/measure all`, 2026-12-22, t
 
 - Known sticks and Cubes go by model code. Anything else with an HDMI input is a TV: TCL's gets `full`, another maker's `pro`. An unknown stick gets `simple`. A remote the user has chosen always stays.
 - Every remote has the arrows, OK, Back, Home and Menu, and no key twice. The small ones in the choice are drawings: their keys send nothing.
-- An app button starts only what is installed. Prime Video is `com.amazon.firebat` or `com.amazon.avod`, whichever the TV has.
+- An app button starts only what is installed. Installing or uninstalling an app updates the buttons at once (`set_installed`), without connecting again. Prime Video is `com.amazon.firebat` or `com.amazon.avod`, whichever the TV has.
 - The 4K sticks of 2023 use 300 for Live TV and 307 for Recent apps, the third Cube 297 and 304 (from HA-Firemote; not tried on one).
 - Read from the TCL TV: four HDMI entries, listed twice, and TCL in the fingerprint, so it gets `full`. The Android TV 14 emulator has none and gets `simple`; there an app button was set and opened its app.
 

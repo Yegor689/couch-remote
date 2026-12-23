@@ -28,7 +28,7 @@ It was made for and tested with one TV, a TCL Fire TV with Fire OS 14. The setup
 In Terminal:
 
 ```
-git clone https://github.com/OWNER/couch-remote.git
+git clone https://github.com/Yegor689/couch-remote.git
 cd couch-remote
 ./install
 ```

@@ -1735,6 +1735,12 @@ class Device:
     def cfg_msg(self):
         return {"t": "cfg", "codec": self.codec_string, "w": self.w, "h": self.h}
 
+    def set_installed(self, pkgs):
+        """An app came or went while connected: the remote's app buttons follow."""
+        if pkgs and pkgs != self.installed:
+            self.installed = pkgs
+            self.hub.broadcast_json(self.apps_msg())
+
     def apps_msg(self):
         return {"t": "apps", "installed": sorted(self.installed), "remote": self.remote}
 
@@ -1885,6 +1891,7 @@ class Device:
         # "pm list packages -3": installed by the user, so removable (as in Android's own Settings)
         mine = check.split("@@all", 1)[0]
         self.user_pkgs = {line[8:].strip() for line in mine.splitlines() if line.startswith("package:")}
+        self.set_installed(set(re.findall(r"^package:(\S+)", check.partition("@@all")[2].partition("@@off")[0], re.M)))
         sig = hashlib.sha1(check.encode()).hexdigest()
         cache = load_json_file(APPS_CACHE_FILE)
         if cache and cache.get("sig") == sig and cache.get("lines"):
@@ -2188,6 +2195,7 @@ class Device:
             return
         log("uninstalled", pkg)
         self.user_pkgs.discard(pkg)
+        self.set_installed(self.installed - {pkg})
         self.all_apps = [a for a in self.all_apps or [] if a["p"] != pkg]
         self.hub.broadcast_json({"t": "allapps", "apps": self.all_apps})
         self.say(f"Uninstalled {name}")
