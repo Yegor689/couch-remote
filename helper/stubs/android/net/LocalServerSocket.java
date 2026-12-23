@@ -1,0 +1,1 @@
+package android.net; public class LocalServerSocket { public LocalServerSocket(String name) throws java.io.IOException {} public LocalSocket accept() throws java.io.IOException {return null;} public void close() throws java.io.IOException {} }

@@ -1,0 +1,2096 @@
+<!-- Made by dev/demo from firetv_remote.py and dev/demo.js: change those, not this file. -->
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Couch Remote demo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: dark; --bg:#0e0f12; --panel:#17191e; --btn:#24272e; --btn2:#2e323b;
+          --text:#e8e9ec; --muted:#8a8f99; --accent:#4fb3e8; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+               font: 13px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  body { display:flex; }
+  body.notapp { align-items:center; justify-content:center; color:var(--muted); font-size:15px; }
+  #stage { flex:1; display:flex; flex-direction:column; min-width:0; }
+  #bar { display:flex; flex-wrap:wrap; row-gap:6px; gap:12px; align-items:center; padding:8px 14px; color:var(--muted); }
+  #bar b { color:var(--text); font-weight:600; }
+  #fg { cursor:pointer; }
+  #dot { width:8px; height:8px; border-radius:50%; background:#a33; }
+  #dot.live { background:#3c9; } #dot.connecting { background:#db3; }
+  .seg { display:flex; border:1px solid var(--btn2); border-radius:8px; overflow:hidden; }
+  .seg button { background:none; border:0; color:var(--muted); padding:4px 10px; cursor:pointer; font:inherit; }
+  .seg button.on { background:var(--btn2); color:var(--text); }
+  .srow[hidden] { display:none; }
+  #via { margin-left:-8px; }
+  #rate.sharp { color:var(--accent); font-weight:600; }
+  /* settings popover: connection, clicks, picture size, still screens */
+  #setwrap { margin-left:auto; position:relative; display:flex; gap:8px; }
+  #settings { position:absolute; right:0; top:calc(100% + 8px); z-index:10; display:none; min-width:330px;
+              background:var(--panel); border:1px solid #2c3038; border-radius:12px; padding:6px 14px;
+              box-shadow:0 14px 36px rgba(0,0,0,.6); }
+  #settings.open { display:block; }
+  .srow { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:9px 0; }
+  .srow + .srow { border-top:1px solid #23262d; }
+  .srow > span { color:var(--muted); }
+  #qnote { color:var(--muted); font-size:11.5px; text-align:right; margin:-3px 0 8px; }
+  #routes.fixed { display:none; }
+  #routes button { display:flex; align-items:center; gap:6px; }
+  /* each route's dot: can it reach the TV (green yes, red no, ring while checking); the highlight is the one in use */
+  #routes button::before { content:""; width:6px; height:6px; border-radius:50%; box-sizing:border-box; border:1px solid #6a707b; }
+  #routes button.up::before { background:#3c9; border-color:#3c9; }
+  #routes button.down::before { background:#e5534b; border-color:#e5534b; }
+
+  #routes button.off { opacity:.4; cursor:not-allowed; }
+  #routes button.unset::before { display:none; }
+  #view { flex:1; display:flex; align-items:flex-start; justify-content:center; min-height:0; padding:0 14px 14px; }
+  #pic { position:relative; }
+  canvas { display:block; background:#000; border-radius:6px; cursor:pointer;
+           outline:none; touch-action:none; }
+  .tog { background:none; border:1px solid var(--btn2); border-radius:8px; color:var(--muted);
+         padding:4px 10px; cursor:pointer; font:inherit; }
+  .tog.on { background:var(--btn2); color:var(--text); }
+  /* What there is to say instead of a picture (showCover() in the page). Clicks pass through to the
+     TV, except on its buttons. .covered hides a picture that is only the last one there was. */
+  #cover { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); display:none; width:min(400px,86%);
+           text-align:center; color:var(--muted); font-size:14px; line-height:1.45; pointer-events:none;
+           background:rgba(0,0,0,.8); padding:14px 18px; border-radius:16px; }
+  #cover.on { display:block; }
+  #cover svg { width:34px; height:34px; }
+  #cover b { display:block; margin:10px 0 4px; color:var(--text); font-size:15px; font-weight:600; }
+  #cover div { display:flex; justify-content:center; gap:10px; margin-top:14px; min-height:36px; }
+  #cover div:empty { display:none; }
+  #cover button { background:var(--btn2); border:0; border-radius:16px; color:var(--text); cursor:pointer;
+                  font:inherit; font-weight:600; padding:8px 22px; pointer-events:auto; }
+  #cover button:hover { background:#3a3f49; }
+  #view.covered canvas { filter:brightness(0); }
+  /* the guided setup: over everything, one step open at a time (showSetup() in the page) */
+  #setup { position:fixed; inset:0; z-index:20; display:none; overflow-y:auto; padding:24px; background:var(--bg);
+           -webkit-user-select:text; user-select:text; }
+  #setup.on { display:flex; }
+  #setup .card { position:relative; width:min(520px,100%); margin:auto; background:var(--panel); border:1px solid #2c3038;
+                 border-radius:16px; padding:24px 26px 22px; font-size:13.5px; line-height:1.5; }
+  #setup h1 { margin:0 28px 4px 0; font-size:20px; font-weight:650; }
+  #setup .lead { margin:0 0 14px; color:var(--muted); }
+  #setup .x { position:absolute; top:18px; right:18px; background:none; border:0; color:var(--muted); cursor:pointer; padding:4px; border-radius:8px; }
+  #setup .x:hover { color:var(--text); background:var(--btn); }
+  #setup .x svg.i { width:18px; height:18px; display:block; }
+  #setup .st { display:flex; gap:12px; padding:12px 0; border-top:1px solid #23262d; }
+  #setup .st > i { flex:none; width:22px; height:22px; border-radius:50%; background:var(--btn2); color:var(--text); text-align:center;
+                   font-size:12px; font-weight:600; font-style:normal; line-height:22px; }
+  #setup .st.ok > i { background:#2c8f63; color:#fff; }
+  #setup .st.later { opacity:.45; }
+  #setup .st > div { flex:1; min-width:0; }
+  #setup .st b { font-weight:600; }
+  #setup .st p, #setup .st ol { margin:4px 0 0; color:#b9bec8; }
+  #setup .st ol { padding-left:18px; }
+  #setup .st li + li { margin-top:3px; }
+  #setup .st small { display:block; margin-top:6px; color:var(--muted); font-size:12px; }
+  #setup a { color:var(--accent); }
+  #setup .go { display:flex; flex-wrap:wrap; gap:8px; margin-top:11px; align-items:center; }
+  #setup .go button, #setup .tvs button { background:var(--btn2); border:0; border-radius:9px; color:var(--text); cursor:pointer; font:inherit;
+                      font-weight:600; padding:7px 14px; }
+  #setup .go button:hover, #setup .tvs button:hover { background:#3a3f49; }
+  #setup .go button.main { background:var(--accent); color:#0c1a22; }
+  #setup .go button.main:hover { filter:brightness(1.08); }
+  #setup .go button.plain { background:none; color:var(--muted); padding:7px 6px; }
+  #setup .tvs { margin-top:10px; display:grid; gap:6px; }
+  #setup .tvs div { display:flex; align-items:center; justify-content:space-between; background:#1f2229; border-radius:9px; padding:7px 7px 7px 13px; }
+  #setup input { background:#22252c; border:1px solid #2c3038; border-radius:9px; color:var(--text); padding:7px 10px; font:inherit; width:190px; outline:none; }
+  #setup input:focus { border-color:var(--accent); }
+  #setup .busy { display:flex; gap:9px; align-items:center; margin-top:10px; color:var(--text); }
+  #setup .busy::before { content:""; width:13px; height:13px; border:2px solid var(--btn2); border-top-color:var(--accent); border-radius:50%; animation:turn .8s linear infinite; }
+  @keyframes turn { to { transform:rotate(360deg); } }
+  #setup .err { margin-top:10px; color:#f0b04a; }
+  #setup button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  /* System X-Ray: what the picture, processor, memory and network are doing. Under the picture when
+     the window has room there, else over its top left corner (clicks pass through). */
+  #xray { position:absolute; top:10px; left:10px; z-index:3; display:none; gap:20px; padding:9px 13px;
+          background:rgba(12,14,18,.84); border:1px solid rgba(255,255,255,.08); border-radius:10px;
+          color:#e8ebf0; font-size:11px; line-height:1.35; pointer-events:none; backdrop-filter:blur(6px); }
+  #xray.on { display:flex; }
+  #xray.below { top:calc(100% + 10px); left:0; right:0; background:var(--panel); border-color:#23262d; }
+  #xray.below .g { flex:1 1 0; }
+  #xray .g { display:flex; flex-direction:column; gap:2px; min-width:104px; }
+  #xray .h { font-size:9.5px; font-weight:600; letter-spacing:.09em; color:#8a93a6; }
+  #xray .big { font-size:16px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  #xray .big small { font-size:11px; font-weight:500; color:#aab2c0; }
+  #xray .s { color:#aab2c0; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #xray .bad { color:#f0b04a; }
+  #xray .bar { display:flex; width:100%; height:5px; margin:4px 0 5px; border-radius:3px; overflow:hidden; background:#343a46; }
+  #xray .bar i { display:block; height:100%; }
+  #xray svg { display:block; width:100%; height:14px; overflow:visible; }
+  #xray polyline { fill:none; stroke:#6ea8ff; stroke-width:1.5; vector-effect:non-scaling-stroke; stroke-linejoin:round; }
+  #xray .sig { display:inline-flex; align-items:flex-end; gap:2px; height:11px; margin-right:5px; }
+  #xray .sig i { width:3px; background:#4a5160; border-radius:1px; }
+  #xray .sig i.on { background:#e8ebf0; }
+  #nav { position:absolute; left:50%; bottom:16px; transform:translateX(-50%); background:rgba(20,22,27,.9);
+         padding:6px 12px; border-radius:16px; color:var(--text); display:none; }
+  /* ---- remote: modelled on the real one (brushed dark body, round keys, teal mic) */
+  #remote { width:262px; background:var(--panel); padding:14px 14px 12px; overflow:hidden; border-left:1px solid #000;
+            position:relative;
+            display:flex; justify-content:center; }
+  /* The whole remote is scaled (zoom) to fit the window height; see fitRemote(). */
+  #rwrap { display:flex; flex-direction:column; gap:12px; align-items:center; height:max-content; }
+  #rwrap > * { flex-shrink:0; }
+  .chips { display:flex; gap:8px; }
+  .chip { background:#22252c; color:var(--muted); border:1px solid #2c3038; border-radius:14px; padding:4px 11px;
+          font:500 11px/1 inherit; cursor:pointer; display:flex; align-items:center; gap:5px; }
+  .chip:hover { color:var(--text); border-color:#3a3f49; }
+  .chip svg { width:13px; height:13px; }
+  /* Sound chip: a small menu with the three choices */
+  #soundwrap { position:relative; }
+  #soundbtn.open { color:var(--text); border-color:#3a3f49; }
+  #soundmenu { position:absolute; top:calc(100% + 6px); left:50%; transform:translateX(-50%); z-index:6; display:none;
+               flex-direction:column; gap:2px; width:200px; padding:4px; background:var(--panel); border:1px solid #2c3038;
+               border-radius:11px; box-shadow:0 12px 30px rgba(0,0,0,.6); }
+  #soundmenu.open { display:flex; }
+  #soundmenu button { background:none; border:0; color:var(--text); text-align:left; padding:7px 10px; border-radius:8px;
+                      cursor:pointer; font:500 12px/1.25 inherit; display:flex; flex-direction:column; gap:2px; }
+  #soundmenu button small { color:var(--muted); font-weight:400; font-size:10.5px; }
+  #soundmenu button:hover { background:var(--btn); }
+  #soundmenu button.on { background:#343944; }
+  .body { width:212px; border-radius:38px; padding:22px 18px 26px; display:flex; flex-direction:column; gap:15px;
+          background:
+            repeating-linear-gradient(90deg, rgba(255,255,255,.018) 0 1px, rgba(0,0,0,.025) 1px 3px),
+            linear-gradient(180deg, #2b2c30 0%, #1d1e21 55%, #19191c 100%);
+          box-shadow: 0 18px 40px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.07), inset 0 -2px 6px rgba(0,0,0,.5); }
+  .body .row { display:flex; justify-content:space-between; align-items:center; }
+  .body .row.c { justify-content:center; }
+  svg.i { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  svg.i .f { fill:currentColor; stroke:none; }
+  .k { width:50px; height:50px; border-radius:50%; border:0; color:#eceef2; cursor:pointer; padding:0;
+       display:flex; align-items:center; justify-content:center; user-select:none; -webkit-user-select:none;
+       background: radial-gradient(circle at 50% 30%, #3a3b40 0%, #26272b 55%, #1b1b1e 100%);
+       box-shadow: 0 3px 6px rgba(0,0,0,.55), 0 1px 0 rgba(255,255,255,.05), inset 0 1px 0 rgba(255,255,255,.09);
+       transition: transform .06s, filter .12s; font:600 11px/1.05 inherit; }
+  .k:hover { filter:brightness(1.18); }
+  .k:active, .k.down { transform:translateY(1px) scale(.96); box-shadow: 0 1px 2px rgba(0,0,0,.6), inset 0 1px 3px rgba(0,0,0,.5); }
+  .k[disabled] { opacity:.38; cursor:default; filter:none; }
+  .k.power { color:#ff6b5e; }
+  .k.mic { width:58px; height:58px; color:#073238;
+           background: radial-gradient(circle at 50% 30%, #6fd3dc 0%, #3eb3bf 60%, #2c96a1 100%); }
+  .k.mic svg.i { width:26px; height:26px; }
+  /* D-pad */
+  #ring { position:relative; width:176px; height:176px; border-radius:50%; margin:2px auto;
+          background: radial-gradient(circle at 50% 35%, #34353a 0%, #232428 60%, #19191c 100%);
+          box-shadow: 0 6px 14px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.08), inset 0 -3px 8px rgba(0,0,0,.45); }
+  #ring button { position:absolute; background:none; border:0; color:#9fa4ad; cursor:pointer; width:56px; height:56px;
+                 display:flex; align-items:center; justify-content:center; padding:0; border-radius:50%; }
+  #ring button:hover { color:#fff; }
+  #ring button:active { color:var(--accent); }
+  #ring .u { top:2px; left:60px; } #ring .d { bottom:2px; left:60px; }
+  #ring .l { left:2px; top:60px; } #ring .r { right:2px; top:60px; }
+  #ring .ok { left:48px; top:48px; width:80px; height:80px; color:#d9dce1; font:600 12px/1 inherit; letter-spacing:.08em;
+              background: radial-gradient(circle at 50% 30%, #2f3034 0%, #1e1f22 70%);
+              box-shadow: 0 0 0 3px #151518, 0 0 0 4px rgba(255,255,255,.05), inset 0 2px 4px rgba(255,255,255,.06), 0 4px 10px rgba(0,0,0,.5); }
+  #ring .ok:active { transform:scale(.97); color:var(--accent); }
+  /* rockers */
+  .rocker { display:flex; flex-direction:column; align-items:center; gap:5px; }
+  .rocker .lbl { color:#c9ccd2; font:700 10px/1 inherit; letter-spacing:.08em; }
+  .rocker .pill { display:flex; flex-direction:column; justify-content:space-between; width:50px; height:132px;
+                  border-radius:25px; padding:4px 0;
+                  background: linear-gradient(180deg, #34353a, #1f2023);
+                  box-shadow: 0 3px 6px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.09); }
+  .rocker .pill button { background:none; border:0; color:#eceef2; width:50px; height:58px; cursor:pointer;
+                         display:flex; align-items:center; justify-content:center; padding:0; border-radius:25px; }
+  .rocker .pill button:hover { background:rgba(255,255,255,.05); }
+  .rocker .pill button:active { color:var(--accent); }
+  .rocker .dots { color:#666a72; font-size:9px; letter-spacing:2px; text-align:center; line-height:1; }
+  .mid { display:flex; flex-direction:column; gap:14px; align-items:center; }
+  /* brand-coloured text labels for the app keys */
+  .k.app { font-weight:800; font-size:10.5px; letter-spacing:-.01em; }
+  .k.app.big { width:54px; height:54px; }
+  .k .nf { color:#e50914; font-size:9.5px; letter-spacing:0; transform:scaleY(1.2); }
+  .k .pv { color:#e9f3ff; font-size:10px; line-height:.95; text-align:center; }
+  .k .pv small { display:block; color:#00a8e1; font-size:8.5px; }
+  .k .ds { color:#f2f5ff; font-size:10.5px; font-style:italic; }
+  .k .yt { color:#fff; font-size:10px; letter-spacing:-.02em; }
+  .k .tcl { color:#fff; font-size:10px; }
+  .k .tcl sup { color:#9ad; font-size:7px; }
+  .tog svg.i { width:16px; height:16px; display:block; }
+  #shot { padding:4px 8px; }
+  /* ---- "More" panel: slides over the remote */
+  #more { position:absolute; inset:0; background:var(--panel); z-index:5; display:none; flex-direction:column;
+          gap:12px; padding:14px 12px 12px; }
+  #more.open { display:flex; }
+  #more .head { display:flex; align-items:center; gap:8px; }
+  #more .seg { flex:1; }
+  #more .seg button { flex:1; padding:6px 0; }
+  #more .x { background:none; border:0; color:var(--muted); cursor:pointer; padding:4px; display:flex; border-radius:8px; }
+  #more .x:hover { color:var(--text); background:var(--btn); }
+  #more .x svg.i { width:18px; height:18px; }
+  #more .pane { flex:1; min-height:0; overflow-y:auto; display:none; }
+  #more .pane.on { display:block; }
+  #infobox, #proplist { -webkit-user-select:text; user-select:text; }
+  #propq { margin-top:4px; }
+  #topics { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px; }
+  #topics .srcbtn.on { background:var(--accent); border-color:var(--accent); color:#0c1a22; }
+  .isec { border-bottom:1px solid #23262d; }
+  .isec summary { display:flex; align-items:center; gap:10px; padding:9px 2px; cursor:pointer; list-style:none; }
+  .isec summary::-webkit-details-marker { display:none; }
+  .isec summary small { margin-left:auto; color:var(--muted); font-size:12px; text-align:right; }
+  .isec summary::after { content:""; flex:none; width:6px; height:6px; margin:0 4px 3px 0; border:solid var(--muted); border-width:0 1.5px 1.5px 0; transform:rotate(45deg); }
+  .isec[open] summary::after { transform:rotate(-135deg); margin-bottom:-3px; }
+  .isec[open] summary small { visibility:hidden; }
+  .isec summary:hover small { color:var(--text); }
+  .isec .stat { margin-left:12px; } .isec .stat:last-child { border-bottom:0; margin-bottom:6px; }
+  #propcount { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  #propcount button { background:none; border:0; color:var(--accent); cursor:pointer; font:inherit; }
+  #proplist .sect { margin:12px 2px 4px; }
+  .prop s { color:#6f7480; }
+  #propcount { color:var(--muted); font-size:11.5px; padding:6px 2px 2px; }
+  .prop { display:flex; justify-content:space-between; gap:12px; padding:7px 6px; margin:0 -4px; border-bottom:1px solid #23262d;
+          cursor:pointer; border-radius:6px; }
+  .prop:hover { background:#1f2229; }
+  .prop .pname { min-width:0; overflow-wrap:anywhere; }
+  .prop small { display:block; color:#6f7480; font:10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; word-break:break-all; }
+  .prop .pval { max-width:48%; text-align:right; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical;
+                -webkit-line-clamp:4; overflow:hidden; }
+  .prop mark { background:#3d4a5e; color:inherit; border-radius:2px; }
+  .prop .pval.unset { color:#6f7480; }
+  #appq, #propq { width:100%; background:#22252c; border:1px solid #2c3038; border-radius:9px; color:var(--text);
+          padding:7px 10px; font:inherit; margin-bottom:10px; outline:none; }
+  #appq:focus { border-color:#4a505c; }
+  .apps { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px 4px; }
+  .appitem { background:none; border:0; color:var(--text); cursor:pointer; display:flex; flex-direction:column; align-items:center;
+         gap:5px; padding:7px 2px 6px; border-radius:10px; font:inherit; font-size:11px; min-width:0; }
+  .appitem:hover { background:var(--btn); }
+  .appitem img, .appitem .ph { width:44px; height:44px; border-radius:11px; }
+  .appitem .ph { background:var(--btn2); display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:700; }
+  .appitem span { max-width:100%; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+                  line-height:1.25; overflow-wrap:anywhere; }
+  /* System buttons: Fire TV's own screens, drawn as line icons on blue tiles so they stand apart from apps */
+  #syslist { display:flex; flex-wrap:wrap; justify-content:center; gap:8px 4px; }   /* two rows, the second centred */
+  #syslist.none { display:none; }
+  .sysitem { padding-left:0; padding-right:0; width:calc((100% - 8px) / 3); }   /* the apps' columns */
+  .sysitem b { width:40px; height:40px; border-radius:10px; display:flex; align-items:center; justify-content:center;
+               background:linear-gradient(160deg, #2c3756, #1c2336); border:1px solid #3d4c78; color:#aec0ff; }
+  .sysitem span { color:#b8c4ea; }
+  #p-apps > .sect:first-of-type { margin-top:14px; }
+  #p-apps [hidden], #p-tv [hidden] { display:none; }
+  #sources .none { color:var(--muted); font-size:12px; align-self:center; padding-left:2px; }
+  .sysitem:hover b { border-color:#5d70a8; }
+  .sysitem[hidden] { display:none; }
+  /* right-click on an app: uninstall (or why not) */
+  #appmenu { position:fixed; z-index:8; display:none; flex-direction:column; gap:10px; width:230px; padding:12px;
+             background:var(--panel); border:1px solid #2c3038; border-radius:11px; box-shadow:0 12px 30px rgba(0,0,0,.6);
+             font-size:12.5px; line-height:1.4; }
+  #appmenu.open { display:flex; }
+  #appmenu .row { display:flex; gap:6px; justify-content:flex-end; }
+  #appmenu button { background:var(--btn); border:1px solid #2c3038; border-radius:8px; color:var(--text);
+                    padding:6px 12px; font:inherit; cursor:pointer; }
+  #appmenu button:hover { border-color:#3a3f49; }
+  #appmenu #appdo { background:#5a1d19; border-color:#8a2b24; color:#fff; }
+  .note { grid-column:1/-1; color:var(--muted); text-align:center; padding:18px 6px; font-size:12px; }
+  .rowbtn { width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px;
+            background:#22252c; border:1px solid #2c3038; border-radius:10px; color:var(--text); padding:10px 12px;
+            cursor:pointer; font:inherit; text-align:left; }
+  .rowbtn:hover { border-color:#3a3f49; background:#272a31; }
+  .rowbtn small { color:var(--muted); font-size:11px; text-align:right; }
+  #closeapp { margin-top:4px; }
+  #closeapp[hidden] + .sect { margin-top:4px; }
+  #reboot { margin-top:18px; }
+  .stat .more { cursor:pointer; border-bottom:1px dotted #5a606c; }
+  #infohead .sect { margin:0; } #infosaved { margin-left:auto; }
+  #infohead { display:flex; align-items:center; gap:10px; margin:20px 2px 4px;
+              color:var(--muted); font-size:11.5px; }
+  #infohead:not(.on) { display:none; }
+  #infoupd { background:var(--btn); color:var(--text); border:1px solid #2c3038; border-radius:7px; padding:3px 10px;
+             font:inherit; cursor:pointer; }
+  #infoupd:hover { border-color:#3a3f49; }
+  #infoupd:disabled { opacity:.5; cursor:default; }
+  .rowbtn.danger { color:#ff8a7e; }
+  .rowbtn.danger.armed { background:#5a1d19; border-color:#8a2b24; color:#fff; }
+  .rowbtn.danger.armed small { color:#f3c3bd; }
+  .stat { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; padding:8px 2px; border-bottom:1px solid #23262d; }
+  .stat .use { flex-basis:100%; height:4px; margin-top:-3px; border-radius:2px; background:#2a2e37; overflow:hidden; }
+  .stat .use b { display:block; height:100%; border-radius:2px; background:#4d7ea0; }
+  .stat .use.low b { background:#e0a13a; }
+  .stat span:first-child { color:var(--muted); white-space:nowrap; }
+  .stat span:last-child { text-align:right; }
+  .sect { color:var(--muted); font-size:10.5px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; margin:18px 2px 8px; }
+  /* picture only: the Mac app's expand button hides the remote; the window stays as it is */
+  body.picfs #remote { display:none; }
+  body.picfs #view { padding:0; align-items:center; }
+  body.picfs canvas { border-radius:0; }
+  /* Apps tab: Live TV and HDMI inputs as small chips above the apps */
+  #sources { display:flex; flex-wrap:wrap; gap:6px; }
+  .srcbtn { background:#22252c; color:var(--text); border:1px solid #2c3038; border-radius:14px; padding:5px 11px;
+            font:500 11.5px/1 inherit; cursor:pointer; }
+  .srcbtn:hover { border-color:#3a3f49; }
+  .srcbtn.dim { color:var(--muted); opacity:.55; }
+  /* TV and Script tabs: the side panel widens while one is open */
+  body.widepanel #remote { width:440px; }
+  #more #p-script.on { display:flex; flex-direction:column; gap:8px; }
+  #scr { width:100%; min-height:150px; height:38%; resize:vertical; background:#111318; color:var(--text);
+         border:1px solid #2c3038; border-radius:9px; padding:8px 10px; outline:none;
+         font:12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #scr:focus { border-color:#4a505c; }
+  #scrrun { margin:0; justify-content:center; gap:10px; font-weight:600; }
+  #scrrun.running { background:#3a2a1a; border-color:#6b4a24; color:#ffcf99; }
+  #scrrun small { font-weight:400; }
+  #scrout { flex:1; min-height:60px; margin:0; overflow:auto; white-space:pre-wrap; color:#b9bec8;
+            font:11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #scrout .err { color:#ff8a7e; } #scrout .ok { color:#7fd6a5; }
+  #scrrow { display:flex; gap:8px; }
+  #scrrow .rowbtn { margin:0; }
+  #scrrun { flex:1; }
+  #scrhead { display:flex; gap:6px; }
+  #scrpick, #scrname { flex:1; min-width:0; background:#22252c; color:var(--text); border:1px solid #2c3038; border-radius:8px;
+                       padding:6px 8px; font:inherit; outline:none; }
+  #scrname, #scrhead.naming #scrpick, #scrhead.naming #scrdel { display:none; }
+  #scrhead.naming #scrname { display:block; }
+  #scrhead button { background:var(--btn); color:var(--text); border:1px solid #2c3038; border-radius:8px; padding:5px 12px;
+                    font:inherit; cursor:pointer; }
+  #scrhead button:hover { border-color:#3a3f49; }
+  #scrhead button:disabled { opacity:.45; cursor:default; }
+  #scrhead button.armed { background:#5a1d19; border-color:#8a2b24; color:#fff; }
+  #scrhead button[hidden] { display:none; }
+  #recbtn { width:auto; font-size:12px; justify-content:center; }
+  #recbtn::before, #recpill::before { content:""; width:8px; height:8px; border-radius:50%; background:#e5534b; }
+  #recpill { display:none; align-items:center; gap:7px; background:#3a1a18; border:1px solid #8a2b24; border-radius:14px;
+             color:#ffd9d5; padding:4px 12px; font:inherit; cursor:pointer; }
+  body.recording #recpill { display:flex; }
+  #guidebtn { width:auto; color:var(--muted); font-size:12px; }
+  /* syntax guide: replaces the editor while it is open */
+  #p-script.guide > :not(#guide) { display:none; }
+  #guide { display:none; overflow-y:auto; flex:1; padding:0 4px 20px; color:#c9cdd5; font-size:12.5px; line-height:1.5; }
+  #p-script.guide #guide { display:block; }
+  #guide .top { position:sticky; top:0; background:var(--panel); padding:2px 0 8px; display:flex; align-items:center; gap:8px; }
+  #guide .top button { background:none; border:0; color:var(--accent); cursor:pointer; font:inherit; padding:2px 0; }
+  #guide h3 { font-size:15px; margin:4px 0 6px; color:var(--text); }
+  #guide h4 { font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:20px 0 6px; }
+  #guide p { margin:0 0 8px; }
+  #guide code, #guide pre { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:11.5px; }
+  #guide code { background:#22252c; border-radius:4px; padding:1px 5px; color:#e8e9ec; }
+  #guide pre { background:#111318; border:1px solid #2c3038; border-radius:8px; padding:8px 10px; margin:0 0 10px;
+               white-space:pre-wrap; color:#e8e9ec; line-height:1.5; }
+  #guide pre .c { color:#7d828c; }
+  #guide table { width:100%; border-collapse:collapse; margin:0 0 10px; }
+  #guide td { padding:5px 4px; border-bottom:1px solid #23262d; vertical-align:top; }
+  #guide td:first-child { white-space:nowrap; width:1%; padding-right:12px; }
+  #guide ul { margin:0 0 8px; padding-left:18px; }
+  #guide kbd { background:var(--btn); border-radius:4px; padding:0 4px; font-size:11px; }
+  #guide li { margin-bottom:3px; }
+  #keys { border-top:1px solid #23262d; }
+  #keys summary { color:var(--muted); padding:10px 0; cursor:pointer; list-style:none; display:flex; justify-content:space-between; }
+  #keys summary::-webkit-details-marker { display:none; }
+  #keys summary::after { content:""; width:6px; height:6px; margin:4px 4px 0 0; border:solid var(--muted); border-width:0 1.5px 1.5px 0; transform:rotate(45deg); }
+  #keys[open] summary::after { transform:rotate(-135deg); margin-top:7px; }
+  #keys summary:hover { color:var(--text); }
+  #help { display:grid; grid-template-columns:max-content 1fr max-content max-content; gap:6px 8px; align-items:center;
+          color:var(--muted); font-size:11.5px; padding:8px 0 10px; white-space:nowrap; }
+  #help kbd.m { background:none; border:1px solid #3a3f49; }   /* mouse actions: outlined, keys filled */
+  #help kbd.m:first-of-type { margin-top:4px; }
+  #help kbd { justify-self:start; background:var(--btn); color:var(--text); border-radius:4px; padding:1px 5px;
+              font-size:10.5px; font-family:inherit; white-space:nowrap; }
+  #settings .sect { margin:14px 0 0; }
+  #settings .sect:first-child { margin-top:8px; }
+  .srow.sub > span { padding-left:14px; position:relative; font-size:12.5px; }   /* options of the row above */
+  .srow.sub > span::before { content:""; position:absolute; left:2px; top:-2px; width:7px; height:9px;
+                             border-left:1px solid #3a3f49; border-bottom:1px solid #3a3f49; border-bottom-left-radius:3px; }
+
+  #demobar { position:fixed; left:14px; bottom:12px; z-index:30; display:flex; align-items:center; gap:12px; padding:6px 6px 6px 14px;
+             background:rgba(30,33,40,.94); border:1px solid #3a3f49; border-radius:18px; color:var(--muted); font-size:12.5px; }
+  #demobar b { color:var(--text); }
+  #demobar button { background:var(--accent); color:#0c1a22; border:0; border-radius:13px; padding:5px 13px; font:inherit; font-weight:600; cursor:pointer; }
+</style></head>
+<body>
+<div id="stage">
+  <div id="bar"><span id="dot"></span><span id="status">Starting...</span><span id="via"></span>
+    <span>&middot; <b id="fg">-</b></span>
+    <span>&middot; <span id="rate" title="Frames per second. The TV only sends a new frame when something on screen moves, so a still screen shows 0.">0 fps</span></span>
+    <button id="recpill" title="Stop recording and show the script">Recording: stop</button>
+  <div id="setwrap">
+      <button id="setbtn" class="tog" title="Connection and picture settings"><i data-i="sliders"></i></button>
+      <button id="shot" class="tog" title="Save a full-resolution screenshot to Downloads (copy-protected video shows black)"><i data-i="camera"></i></button>
+      <button id="fs" class="tog" title="Hide the remote (Esc brings it back)"><i data-i="expand"></i></button>
+      <div id="settings">
+        <div class="srow" id="routerow"><span>Route</span>
+          <div id="routes" class="seg" title="How this Mac reaches the TV. Click to prefer a route; the other one stays as the fallback.">
+          <button data-r="home">Home network</button><button data-r="tailscale">Tailscale</button></div></div>
+        <div class="srow"><span>Setup</span>
+          <div class="seg"><button data-setup="tv" title="Connect another TV, or this one at its new address">TV</button><button
+            data-setup="away" title="Reach the TV away from home">Tailscale</button></div></div>
+        <div class="sect">Picture</div>
+        <div class="srow"><span>Size</span>
+          <div id="quality" class="seg" title="The TV encodes video in software: smaller pictures move more smoothly.">
+          <button data-q="sharp" title="1080p video">1080p</button><button data-q="balanced" title="720p video">720p</button><button data-q="smooth" title="540p video (best with sharp stills)">540p</button></div></div>
+        <div id="qnote"></div>
+        <div class="srow sub" id="delayrow"><span>Shorten delay</span>
+          <div id="delayseg" class="seg" title="Send fewer frames, so the picture stays closer to what the TV shows. It moves about as smoothly.">
+          <button data-d="0">Off</button><button data-d="1">On</button></div></div>
+        <div class="srow sub" id="stillsrow"><span>When nothing moves</span>
+          <div id="stills" class="seg" title="When nothing moves, replace the video with a full-resolution screenshot">
+          <button data-s="0">Video</button><button data-s="1">Sharp still</button></div></div>
+        <div class="srow"><span>System X-Ray</span>
+          <div id="xrayseg" class="seg" title="What the picture, processor, memory and network are doing, live (X-Ray can stay off on the TV)">
+          <button data-x="0">Off</button><button data-x="1">On</button></div></div>
+        <details id="keys"><summary>Keyboard and mouse</summary>
+        <div id="help">
+          <kbd>&larr;&uarr;&rarr;&darr;</kbd><span>D-pad</span><kbd>Esc</kbd><span>Back</span>
+          <kbd>Enter</kbd><span title="Next while the TV's keyboard is up">OK or Next</span><kbd>&#9003;</kbd><span>Delete</span>
+          <kbd>&#8963;H</kbd><span>Home</span><kbd>&#8963;M</kbd><span>Menu</span>
+          <kbd>Letters</kbd><span>Type on the TV</span><kbd>&#8984;V</kbd><span>Paste</span>
+          <kbd class="m">Click</kbd><span>Select</span><kbd class="m">Right-click</kbd><span>Back</span>
+          <kbd class="m">Drag</kbd><span>Swipe</span><kbd class="m">Middle-click</kbd><span>Home</span>
+          <kbd class="m">Two fingers</kbd><span title="Moves the highlight on Fire TV screens, scrolls in touch apps">Scroll</span><i></i><i></i>
+        </div></details>
+      </div>
+    </div>
+  </div>
+  <div id="view"><div id="pic"><canvas id="screen" width="1920" height="1080" tabindex="0"></canvas><div id="nav"></div><div id="cover"><i data-i="tv"></i><b></b><span></span><div></div></div><div id="xray"></div></div></div>
+</div>
+<div id="setup" role="dialog" aria-modal="true" aria-label="Setup"><div class="card"></div></div>
+<div id="remote"><div id="rwrap">
+  <div class="chips">
+    <button class="chip" id="sleepbtn" data-k="223" title="Put the TV to sleep"><i data-i="moon"></i><span>Sleep</span></button>
+    <div id="soundwrap"><button class="chip" id="soundbtn" title="Where the sound plays"><i data-i="speaker"></i><span>TV</span></button>
+      <div id="soundmenu">
+        <button data-a="off">TV only<small>Nothing is streamed to the Mac</small></button>
+        <button data-a="both">TV + Mac<small>Sound on both</small></button>
+        <button data-a="mac">Mac only<small>The TV goes quiet while the app streams</small></button>
+      </div></div>
+    <button class="chip" id="morebtn" title="Apps, inputs, TV status and details, scripts"><i data-i="grid"></i>More</button>
+  </div>
+  <div class="body">
+    <div class="row"><button class="k" data-k="164" title="Mute"><i data-i="mute"></i></button>
+      <button class="k power" data-k="26" title="Power (same as the remote's button)"><i data-i="power"></i></button></div>
+    <div class="row"><button class="k" data-k="178" title="Input"><i data-i="input"></i></button>
+      <button class="k" data-k="82" title="Menu"><i data-i="menu"></i></button></div>
+    <div id="ring">
+      <button class="u" data-k="19" data-rep title="Up"><i data-i="up"></i></button>
+      <button class="d" data-k="20" data-rep title="Down"><i data-i="down"></i></button>
+      <button class="l" data-k="21" data-rep title="Left"><i data-i="left"></i></button>
+      <button class="r" data-k="22" data-rep title="Right"><i data-i="right"></i></button>
+      <button class="ok" data-k="23" title="OK">OK</button></div>
+    <div class="row"><button class="k" data-k="4" title="Back"><i data-i="back"></i></button>
+      <span></span><button class="k" data-k="3" title="Home"><i data-i="home"></i></button></div>
+    <div class="row c" style="margin-top:-30px"><button class="k mic" data-act="search"
+      title="Opens Fire TV search. (Alexa only listens to the real remote&rsquo;s mic, or say &ldquo;Alexa&rdquo; to the TV.)"><i data-i="mic"></i></button></div>
+    <div class="row" style="margin-top:-30px"><button class="k" data-k="176" title="Quick settings"><i data-i="gear"></i></button>
+      <span></span><button class="k" data-k="170" title="Live TV"><i data-i="tv"></i></button></div>
+    <div class="row">
+      <div class="rocker"><span class="lbl">VOL</span><div class="pill">
+        <button data-k="24" data-rep title="Volume up"><i data-i="plus"></i></button>
+        <span class="dots">&bull;<br>&bull; &bull;</span>
+        <button data-k="25" data-rep title="Volume down"><i data-i="minus"></i></button></div></div>
+      <div class="mid" style="padding-top:15px">
+        <button class="k app" disabled title="TCLtv+ is not on this TV"><span class="tcl">TCL<sup>tv+</sup></span></button>
+        <button class="k app" data-app="prime" title="Prime Video"><span class="pv">prime<small>video</small></span></button></div>
+      <div class="rocker"><span class="lbl">CH</span><div class="pill">
+        <button data-k="166" data-rep title="Channel up"><i data-i="up"></i></button>
+        <span class="dots">&bull; &bull;</span>
+        <button data-k="167" data-rep title="Channel down"><i data-i="down"></i></button></div></div>
+    </div>
+    <div class="row"><button class="k" data-k="89" data-rep title="Rewind"><i data-i="rew"></i></button>
+      <button class="k" data-k="85" title="Play / pause"><i data-i="pp"></i></button>
+      <button class="k" data-k="90" data-rep title="Fast forward"><i data-i="ff"></i></button></div>
+    <div class="row"><button class="k app big" data-app="netflix" title="Netflix"><span class="nf">NETFLIX</span></button>
+      <button class="k app big" data-app="disney" title="Disney+"><span class="ds">Disney+</span></button>
+      <button class="k app big" data-app="youtube" title="YouTube"><span class="yt">YouTube</span></button></div>
+  </div>
+</div>
+<div id="more">
+  <div class="head"><div class="seg" id="mtabs"><button data-p="apps" class="on">Apps</button><button data-p="tv">TV</button><button data-p="script">Script</button></div>
+    <button class="x" id="mclose" title="Close (Esc)"><i data-i="close"></i></button></div>
+  <div class="pane on" id="p-apps"><input id="appq" placeholder="Search apps and system screens" autocomplete="off" spellcheck="false">
+    <div class="sect" id="h-recent" hidden>Recent</div>
+    <div id="recentlist" class="apps" hidden></div>
+    <div class="sect" id="h-inputs">Inputs</div>
+    <div id="sources"><button class="srcbtn" id="livetv" title="Live TV channels">Live TV</button><span id="inlist" style="display:contents"></span></div>
+    <div class="sect" id="h-system">System</div>
+    <div id="syslist" title="Built into Fire TV">
+      <button class="appitem sysitem" data-sys="settings" title="Fire TV Settings"><b><i data-i="gear"></i></b><span>Settings</span></button>
+      <button class="appitem sysitem" data-sys="quick" title="Quick settings (the TV's Settings button)"><b><i data-i="sliders"></i></b><span>Quick settings</span></button>
+      <button class="appitem sysitem" data-sys="search" title="Fire TV Search"><b><i data-i="search"></i></b><span>Search</span></button>
+      <button class="appitem sysitem" data-sys="ambient" title="Ambient Experience (the screensaver)"><b><i data-i="frame"></i></b><span>Ambient</span></button>
+      <button class="appitem sysitem" data-sys="devtools" title="Amazon's Developer Tools Menu: System X-Ray, Safezone, Network Advisor, Network Proxy"><b><i data-i="code"></i></b><span>Dev tools</span></button>
+    </div>
+    <div class="sect" id="h-apps">Apps</div>
+    <div id="applist" class="apps"><div class="note">Loading apps...</div></div>
+    <div id="appmenu"><div id="appmsg"></div><div class="row"><button id="appno">Cancel</button><button id="appdo">Uninstall</button></div></div></div>
+  <div class="pane" id="p-tv">
+    <button class="rowbtn" id="closeapp">Close app<small id="closewhat"></small></button>
+    <div class="sect">Status</div>
+    <div id="stats"><div class="note">Reading...</div></div>
+    <div id="infohead"><span class="sect">Details</span><span id="infosaved"></span><button id="infoupd" title="Read the TV's model, software and hardware details again (about 5 seconds)">Update</button></div>
+    <div id="infobox"><div class="note">Reading the TV's details (a few seconds)...</div></div>
+    <div class="sect">All settings</div>
+    <input id="propq" type="search" placeholder="Search all settings" autocomplete="off" spellcheck="false">
+    <div id="topics"></div>
+    <div id="proplist"></div>
+    <button class="rowbtn danger" id="reboot">Restart TV<small>Back in about a minute</small></button></div>
+  <div class="pane" id="p-script">
+    <div id="scrhead"><select id="scrpick" title="Your saved scripts"></select>
+      <input id="scrname" placeholder="Name for this script" maxlength="60" autocomplete="off" spellcheck="false">
+      <button id="scrsave">Save</button><button id="scrdel">Delete</button></div>
+    <textarea id="scr" spellcheck="false" autocomplete="off" placeholder="home&#10;open youtube&#10;wait for &quot;Search&quot;&#10;click &quot;Search&quot;"></textarea>
+    <div id="scrrow"><button class="rowbtn" id="scrrun">Run<small>&#8984;&#8617;</small></button>
+      <button class="rowbtn" id="recbtn" title="Use the remote and get it written down as a script">Record</button>
+      <button class="rowbtn" id="guidebtn">Syntax guide</button></div>
+    <pre id="scrout"></pre>
+    <div id="guide">
+      <div class="top"><button id="guideback">&larr; Back to script</button></div>
+      <h3>Script syntax</h3>
+      <p>A script is a list of commands the remote carries out one after another, the same way you would press the buttons yourself.</p>
+
+      <h4>Basics</h4>
+      <ul>
+        <li>One command per line, or several on one line separated by <code>;</code></li>
+        <li>Put text in quotes: <code>click "Sign in"</code>. Quotes keep spaces and <code>;</code> inside the text.</li>
+        <li><code>#</code> starts a comment: the rest of the line is ignored.</li>
+        <li>Upper or lower case doesn't matter.</li>
+        <li>The whole script is checked before it starts. A mistake is reported with its line number, and nothing runs.</li>
+        <li>If a step fails (something never shows up, for example), the script stops and says why.</li>
+      </ul>
+      <pre>home
+down 2; right; ok   <span class="c"># three commands on one line</span></pre>
+
+      <h4>Remote buttons</h4>
+      <table>
+        <tr><td><code>up</code> <code>down</code> <code>left</code> <code>right</code></td><td>Arrows</td></tr>
+        <tr><td><code>ok</code></td><td>The middle button (also <code>select</code>)</td></tr>
+        <tr><td><code>back</code> <code>home</code> <code>menu</code></td><td>Back, Home, Menu</td></tr>
+        <tr><td><code>play</code> <code>rewind</code> <code>forward</code></td><td>Play / pause, rewind, fast-forward</td></tr>
+        <tr><td><code>vol+</code> <code>vol-</code> <code>mute</code></td><td>Volume</td></tr>
+        <tr><td><code>ch+</code> <code>ch-</code> <code>livetv</code></td><td>Channels and Live TV</td></tr>
+        <tr><td><code>settings</code> <code>input</code></td><td>Settings, the Input button</td></tr>
+        <tr><td><code>sleep</code> <code>wake</code> <code>power</code></td><td>Sleep and wake the TV</td></tr>
+        <tr><td><code>delete</code> <code>space</code></td><td>Keyboard keys</td></tr>
+        <tr><td><code>enter</code></td><td>Like Enter on the Mac: Next on the TV's keyboard while it is up, otherwise OK</td></tr>
+        <tr><td>Other names</td><td><code>pause</code> (play), <code>backspace</code> (delete), <code>rew</code>, <code>ff</code>, <code>volup</code>, <code>voldown</code>, <code>chup</code>, <code>chdown</code>. <code>press down</code> is the same as <code>down</code>.</td></tr>
+      </table>
+      <p>Add a number to press a button several times, up to 100: <code>down 3</code>.
+         Hold a button with <code>hold</code>: <code>hold ok</code> holds it 1 second, <code>hold ok 2s</code> for 2, up to 10 (useful for &ldquo;press and hold&rdquo; menus).</p>
+
+      <h4>Typing and apps</h4>
+      <table>
+        <tr><td><code>type "lofi beats"</code></td><td>Types text into whatever is selected. On the Home screen it uses the Search letters.</td></tr>
+        <tr><td><code>open youtube</code></td><td>Opens an app by name. Part of the name is enough (<code>open prime</code>); the More &rarr; Apps list shows every name.</td></tr>
+        <tr><td><code>open settings</code></td><td>The System buttons work too: <code>quick settings</code>, <code>ambient</code>, <code>developer tools</code>.</td></tr>
+        <tr><td><code>search</code></td><td>Opens Fire TV search.</td></tr>
+        <tr><td><code>close</code></td><td>Closes the app in front.</td></tr>
+      </table>
+
+      <h4>Finding things on the screen</h4>
+      <p><code>click "Settings"</code> selects whatever shows that text, the way you would point at it. If the text isn't there yet it waits for it, up to 5 seconds; give it longer for slow pages: <code>click "Search" 15s</code>.</p>
+      <p>It matches the whole text first, then text that starts with it, then text with a word that starts with it: <code>"on"</code> finds &ldquo;Turn on&rdquo; but not &ldquo;Controllers&rdquo;. Case doesn't matter.</p>
+      <p>If a button can have different names, list them: <code>click "Skip" or "Not now"</code> takes the first one that is there.</p>
+      <p><code>scroll to "About"</code> goes down until that text is on the screen, and stops with an error at the end of the list. Also <code>scroll up to</code>, <code>left</code> and <code>right</code>. It only finds the text; <code>click</code> it next.</p>
+      <p><code>highlight "About"</code> moves the highlight onto that item without pressing OK, so you can check where you are first. It stops the script if the highlight doesn't get there.</p>
+      <p><code>look</code> lists all the text on the screen, with where it is. <code>&gt;</code> marks the highlighted item, and the first line names the screen and says when the TV's keyboard is up. Run it on its own to see what a script can click:</p>
+      <pre>look
+<span class="c">  &gt; "YouTube"  198,852
+    "Disney+"  376,852</span></pre>
+
+      <h4>Pointing at a spot</h4>
+      <p>Spots are given as <code>X Y</code> on a 1920 &times; 1080 screen: <code>0 0</code> is the top left, <code>960 540</code> the middle. The numbers that <code>look</code> prints are in the same units.</p>
+      <table>
+        <tr><td><code>click 960 540</code></td><td>Selects the item at that spot. Works on Fire TV screens, like clicking the picture.</td></tr>
+        <tr><td><code>tap 960 540</code></td><td>A finger tap. Only for apps that accept touch.</td></tr>
+        <tr><td><code>swipe 960 800 960 300</code></td><td>Drags from the first spot to the second. Add a time to drag slower: <code>swipe 960 800 960 300 1s</code></td></tr>
+      </table>
+
+      <h4>Waiting</h4>
+      <table>
+        <tr><td><code>wait 2</code></td><td>Waits 2 seconds. Also <code>wait 1.5s</code> or <code>wait 300ms</code>.</td></tr>
+        <tr><td><code>wait until "Sign in"</code></td><td>Waits until that text is on the screen, for up to 10 seconds. <code>wait for "Sign in"</code> is the same.</td></tr>
+        <tr><td><code>wait until "Sign in" 30s</code></td><td>The same, waiting up to 30 seconds.</td></tr>
+        <tr><td><code>wait until not "Loading"</code></td><td>Waits until that text has left the screen (also <code>wait gone "Loading"</code>).</td></tr>
+        <tr><td><code>wait until keyboard</code></td><td>Any condition from the list below works.</td></tr>
+      </table>
+      <p>Prefer <code>wait until</code> to a fixed wait: it goes on as soon as the screen is ready, and stops the script with a clear message if it never is.</p>
+
+      <h4>Conditions</h4>
+      <p><code>wait until</code>, <code>if</code> and <code>repeat until</code> all take the same conditions:</p>
+      <table>
+        <tr><td><code>"Skip intro"</code></td><td>That text is on the screen</td></tr>
+        <tr><td><code>focused "About"</code></td><td>The highlighted item shows that text (also <code>highlighted "About"</code>)</td></tr>
+        <tr><td><code>keyboard</code></td><td>The TV's on-screen keyboard is up</td></tr>
+        <tr><td><code>screen "Settings"</code></td><td>That screen or app is in front: <code>Home</code>, <code>Settings</code>, <code>YouTube</code>&hellip; The name must match from its start: <code>"You"</code> finds YouTube, but <code>"Settings"</code> doesn't find Quick settings.</td></tr>
+        <tr><td><code>not &hellip;</code></td><td>Put <code>not</code> in front of any of them to flip it</td></tr>
+        <tr><td><code>&hellip; or &hellip;</code></td><td>Either is true: <code>"Sign in" or "Log in"</code></td></tr>
+        <tr><td><code>&hellip; and &hellip;</code></td><td>Both are true: <code>screen "Home" and not "Loading"</code>. With <code>or</code> in the same line, <code>and</code> goes first.</td></tr>
+      </table>
+      <p>Words in quotes are always text, so <code>if "keyboard"</code> looks for the word on the screen.</p>
+
+      <h4>Decisions</h4>
+      <p>For a step that may not be needed, put <code>try</code> in front. If it doesn't work out, the script carries on:</p>
+      <pre>try click "Skip intro" 5s</pre>
+      <p>Do something only if a condition is true. Every <code>if</code> ends with <code>end</code>; <code>else</code> is optional, and <code>else if</code> checks something else (still one <code>end</code>).</p>
+      <pre>if "Skip intro"
+  click "Skip intro"
+end
+
+if not "Home"
+  home
+else
+  say "Already home"
+end</pre>
+      <p><code>if focused "TEXT"</code> checks the highlighted item only, not the whole screen. Use it before <code>ok</code> so a script never presses the wrong thing:</p>
+      <pre>if focused "About"
+  ok
+else
+  stop "The highlight is somewhere else"
+end</pre>
+      <p><code>stop</code> ends the script on the spot. With a text, <code>stop "Done"</code>, it shows it over the picture first.</p>
+
+      <h4>Repeating</h4>
+      <pre>repeat 5
+  right
+  wait 1
+end</pre>
+      <p><code>repeat until</code> goes round until a condition is true, checking before each round. It gives up with an error after 100 rounds, so a wrong text can't loop forever:</p>
+      <pre>repeat until focused "About"
+  down
+end
+ok</pre>
+      <p>Blocks can go inside each other. Indenting is optional but easier to read.</p>
+
+      <h4>TV and Mac</h4>
+      <table>
+        <tr><td><code>sound mac</code></td><td>Where the sound plays: <code>tv</code>, <code>mac</code> or <code>both</code></td></tr>
+        <tr><td><code>input hdmi 2</code></td><td>Switches to an HDMI input</td></tr>
+        <tr><td><code>screenshot</code></td><td>Saves a picture of the screen to Downloads. Give it a name: <code>screenshot menu</code></td></tr>
+        <tr><td><code>say "Done!"</code></td><td>Shows a short message over the picture</td></tr>
+      </table>
+
+      <h4>Running scripts</h4>
+      <ul>
+        <li><b>Run</b> or <kbd>&#8984;&#8617;</kbd> starts the script; the same button stops it. Each step appears below as it happens.</li>
+        <li><b>Save</b> keeps the script under a name, and the menu above the box switches between saved ones. Changes you haven't saved are marked <i>edited</i> and are kept too.</li>
+        <li><code>run bedtime</code> runs a saved script inside another one. <code>stop</code> in it ends only that one.</li>
+        <li><b>Record</b> writes down what you do with the remote in this window, at the end of the script. The TV's own remote isn't recorded.</li>
+        <li>Read a recording through before you save it. Password boxes are left out where the TV says they are one, but a PIN picked on the screen is recorded.</li>
+        <li>From Terminal: <code>ftv 'home; open youtube'</code>, or <code>ftv bedtime</code> for a saved script, or <code>ftv myscript.ftv</code> for a file. Ctrl-C stops it; its steps show here too.</li>
+        <li><code>ftv look</code> in Terminal is a quick way to read the TV's screen.</li>
+      </ul>
+
+      <h4>Examples</h4>
+      <pre><span class="c"># Search YouTube</span>
+open youtube
+click "Search" 15s
+type "lofi beats"
+enter</pre>
+      <pre><span class="c"># Skip the intro whenever it appears, for 10 minutes</span>
+repeat 120
+  try click "Skip intro" 5s
+end</pre>
+      <pre><span class="c"># Play sound on the Mac and switch to the game console</span>
+sound mac
+input hdmi 1
+say "Game time"</pre>
+
+      <h4>Tips</h4>
+      <ul>
+        <li>Watch the picture while a script runs, and start with a few lines.</li>
+        <li>Apps take a moment to react. <code>click</code> waits up to 5 seconds by itself; for slower pages give it more time (<code>click "Search" 15s</code>) or add a <code>wait until</code>.</li>
+        <li>Before an <code>ok</code>, check where the highlight is with <code>if focused</code>, or move it there with <code>highlight</code>.</li>
+        <li>Copy-protected video (Live TV, Prime Video) shows black, but its text can still be read and clicked.</li>
+      </ul>
+    </div>
+
+  </div>
+</div>
+</div>
+<script>
+const DEMO_INFO = {"sections": [{"title": "TV", "rows": [["Name", "Pretend TV"], ["Model", "AFTEXAMPLE"], ["Made by", "TCL, for Amazon"]], "sum": "AFTEXAMPLE"}, {"title": "Screen", "rows": [["Resolution", "3840 × 2160 at 60 Hz"], ["HDR", "Dolby Vision, HDR10, HLG, HDR10+"], ["Menus drawn at", "1920 × 1080, density 320"]], "sum": "4K, Dolby Vision"}, {"title": "Software", "rows": [["Android", "14 (API 34)"], ["Firmware", "V8-TEST"], ["Kernel", "5.15.0-test"]], "sum": "Android 14"}, {"title": "Hardware", "rows": [["Chip", "Mediatek T50 (mt5896)"], ["Processor", "4 cores, armeabi-v7a"], ["Graphics", "ARM Mali-G52, OpenGL ES 3.2"], ["Temperature", "58 °C"]], "sum": "Mediatek T50, 58 °C"}, {"title": "Network", "rows": [["Address", "10.0.0.5"], ["Tailscale address", "100.64.1.2"], ["IPv6", "2001:db8::2"], ["Hardware address", "00:11:22:33:44:55"], ["Private DNS", "dns.example.com"]], "sum": "Connected, Tailscale on"}, {"title": "Bluetooth", "rows": [["Paired", "Remote (LE, AA:BB:CC:DD:EE:FF)"]], "sum": "1 paired"}, {"title": "Apps", "rows": [["You installed", "10"], ["Built in", "190"], ["Turned off", "3"]], "sum": "10 you installed"}, {"title": "Region", "rows": [["TV clock", "Sun Dec 20, 12:00 PM", "Sun Dec 20 12:00:00 PST 2026"]], "sum": ""}], "raw": [["property", "ro.build.fingerprint", "TCL/X/Y:14/ABC/1:user/release-keys"], ["property", "ro.build.version.release", "14"], ["property", "ro.build.version.sdk", "34"], ["property", "ro.hardware", "mt5896"], ["property", "ro.product.cpu.abi", "armeabi-v7a"], ["property", "ro.product.manufacturer", "Amazon"], ["property", "ro.product.model", "AFTEXAMPLE"], ["property", "ro.soc.manufacturer", "Mediatek"], ["property", "ro.soc.model", "t50"], ["property", "ro.software.version_id", "V8-TEST"], ["settings global", "device_name", "Pretend TV"], ["settings system", "screen_brightness", "100"]]};
+// The demo's pretend server and pretend TV (see dev/demo). It takes the place of the page's
+// WebSocket, so the page itself is exactly the app's. Everything here is made up, and nothing
+// leaves the page: its Content-Security-Policy forbids every connection.
+"use strict";
+window.webkit = { messageHandlers: { ftvr: {} } };   // (the page checks that it runs in the app)
+
+const demo = (() => {
+  const tv = document.createElement("canvas"); tv.width = 1920; tv.height = 1080;
+  const g = tv.getContext("2d");
+  const APPS = [["Movies", "#d1495b"], ["Music", "#7b5cd6"], ["Photos", "#2f9e8f"], ["Weather", "#3b82c4"], ["Games", "#d98324"], ["Radio", "#8a5a83"]];
+  const SHOWS = [["Harbor Lights", "#25506e"], ["The Long Orbit", "#4a3b78"], ["Bread & Salt", "#8a5a2b"], ["Quiet Forest", "#2d6047"], ["Night Bus", "#5b2d44"]];
+  const KEY_APPS = { netflix: "Netflix", prime: "Prime Video", youtube: "YouTube", disney: "Disney+" };
+  const TOP = ["Search", "Home", "Settings"];
+  const SET = ["Network", "Display & Sounds", "Applications", "My Fire TV", "Accessibility", "Help"];
+  let sock = null, screen = "home", row = 0, col = 0, app = null, query = "", playing = true, at = 0.2, vol = 20, muted = false,
+    volUntil = 0, asleep = false, connected = true, moveUntil = 0, stillTimer = null, installed = APPS.map(a => a[0]), scale = 0;
+  const scripts = { "movie night": 'home\nopen "Movies"\nwait 1\nplay' };
+  let runner = 0, rec = null, quality = "smooth", audio = "off", stills = true, setupState;
+
+  const say = m => sock && sock.onmessage && setTimeout(() => sock.onmessage({ data: typeof m === "string" || m instanceof ArrayBuffer ? m : JSON.stringify(m) }), 0);
+  const wait = ms => new Promise(ok => setTimeout(ok, ms));
+
+  // ---- the pretend TV's picture
+  function tile(x, y, w, h, color, label, on) {
+    const k = on ? 1 + 0.06 * scale : 1, W = w * k, H = h * k, X = x - (W - w) / 2, Y = y - (H - h) / 2;
+    const f = g.createLinearGradient(X, Y, X + W, Y + H); f.addColorStop(0, color); f.addColorStop(1, "#12141a");
+    g.fillStyle = f; g.beginPath(); g.roundRect(X, Y, W, H, 18); g.fill();
+    if (on) { g.strokeStyle = "#fff"; g.lineWidth = 6; g.stroke(); }
+    text(label, X + 26, Y + H - 28, 34, 600);
+  }
+  function text(s, x, y, size, weight = 400, color = "#f1f3f6", align = "left") {
+    g.font = `${weight} ${size}px -apple-system, "Segoe UI", sans-serif`; g.fillStyle = color; g.textAlign = align; g.fillText(s, x, y); }
+  const rows = () => screen === "settings" ? [SET.slice(0, 3), SET.slice(3)] : screen === "search" ? [found()]
+    : [installed.map(n => [n, (APPS.find(a => a[0] === n) || [0, "#555"])[1]]), SHOWS];
+  const found = () => [...installed.map(n => [n, APPS.find(a => a[0] === n)[1]]), ...SHOWS].filter(a => a[0].toLowerCase().includes(query.toLowerCase())).slice(0, 5);
+  const boxes = () => {   // everything that can be clicked: [row, col, x, y, w, h, label]
+    const out = [];
+    if (screen === "home") TOP.forEach((t, i) => out.push([-1, i, 90 + i * 230, 50, 200, 70, t]));
+    const [top, w, h, gap] = screen === "settings" ? [260, 540, 200, 40] : screen === "search" ? [420, 330, 220, 26] : [430, 330, 210, 26];
+    if (screen !== "app" && screen !== "hdmi") rows().forEach((r, y) => r.forEach((t, x) =>
+      out.push([y, x, 90 + x * (w + gap), top + y * (h + (screen === "home" ? 110 : gap)), w, h, Array.isArray(t) ? t[0] : t])));
+    return out;
+  };
+  function draw() {
+    const now = performance.now();
+    g.fillStyle = "#0b0d12"; g.fillRect(0, 0, 1920, 1080);
+    if (screen === "app") {
+      const c = app[1], t = playing ? now / 1000 : 0;
+      const sky = g.createLinearGradient(0, 0, 0, 1080); sky.addColorStop(0, c); sky.addColorStop(1, "#0d0f15"); g.fillStyle = sky; g.fillRect(0, 0, 1920, 1080);
+      g.fillStyle = "rgba(255,236,200,.9)"; g.beginPath(); g.arc(300 + 1300 * at, 380 - 160 * Math.sin(at * Math.PI), 70, 0, 7); g.fill();
+      for (let l = 0; l < 3; l++) { g.fillStyle = `rgba(8,10,16,${.35 + l * .2})`; g.beginPath(); g.moveTo(0, 1080);
+        for (let x = 0; x <= 1920; x += 40) g.lineTo(x, 700 + l * 100 + 50 * Math.sin(x / (260 - l * 50) + t * (.3 + l * .3) + l * 2)); g.lineTo(1920, 1080); g.fill(); }
+      text(app[0], 90, 130, 58, 700); text("A pretend app: nothing here is real", 90, 180, 30, 400, "#cfd5df");
+      g.fillStyle = "rgba(255,255,255,.25)"; g.fillRect(90, 990, 1740, 8); g.fillStyle = "#fff"; g.fillRect(90, 990, 1740 * at, 8);
+      text(playing ? "Playing" : "Paused", 90, 960, 32, 600);
+    } else if (screen === "hdmi") { text("HDMI 1", 960, 520, 70, 700, "#fff", "center"); text("A pretend game console", 960, 580, 32, 400, "#9aa3b2", "center"); }
+    else {
+      if (screen === "home") { text("Good evening", 90, 250, 62, 700); text("This TV is only drawn. Try the arrows, a click, or typing.", 90, 305, 32, 400, "#9aa3b2");
+        text("Your apps", 90, 400, 34, 600, "#cfd5df"); text("Keep watching", 90, 720, 34, 600, "#cfd5df"); }
+      if (screen === "settings") text("Settings", 90, 170, 62, 700);
+      if (screen === "search") { text("Search", 90, 150, 34, 600, "#9aa3b2"); g.fillStyle = "#1b1f28"; g.beginPath(); g.roundRect(90, 190, 1740, 110, 20); g.fill();
+        text(query + "|", 130, 262, 50, 600); if (!found().length) text("Nothing found", 90, 460, 36, 400, "#9aa3b2"); }
+      for (const [y, x, X, Y, w, h, label] of boxes()) {
+        const on = y === row && x === col;
+        if (y < 0) { if (on) { g.fillStyle = "#f1f3f6"; g.beginPath(); g.roundRect(X, Y, w, h, 35); g.fill(); }
+          text(label, X + w / 2, Y + 46, 32, 600, on ? "#111" : "#cfd5df", "center"); }
+        else tile(X, Y, w, h, screen === "settings" ? "#2b3444" : (rows()[y][x] || [])[1] || "#444", label, on);
+      }
+    }
+    if (now < volUntil) { g.fillStyle = "rgba(15,17,22,.92)"; g.beginPath(); g.roundRect(660, 70, 600, 90, 45); g.fill();
+      text(muted ? "Muted" : "Volume " + vol, 710, 127, 34, 600); g.fillStyle = "#3a4150"; g.fillRect(930, 110, 280, 10); g.fillStyle = "#fff"; g.fillRect(930, 110, muted ? 0 : 280 * vol / 100, 10); }
+    if (asleep) { g.fillStyle = "#000"; g.fillRect(0, 0, 1920, 1080); }
+  }
+  // While something moves, pictures go straight to the page's canvas; then one sharp still, like the app.
+  let running = false, last = 0;
+  function moving() { return performance.now() < Math.max(moveUntil, volUntil) || screen === "app" && playing && !asleep; }
+  function loop(now) {
+    if (!connected || !sock) { running = false; return; }
+    if (now - last > 21) {   // about 45 a second, as at 540p
+      if (screen === "app" && playing) at = (at + (now - last) / 60000) % 1;
+      last = now; scale = Math.min(1, scale + .16); draw();
+      if (stillShown) { liveGen++; setStill(false); }
+      ctx.drawImage(tv, 0, 0, cv.width, cv.height); frames++;
+    }
+    if (moving() || scale < 1) requestAnimationFrame(loop);
+    else { running = false; clearTimeout(stillTimer); if (stills) stillTimer = setTimeout(still, 450); }
+  }
+  function move() { moveUntil = performance.now() + 250; clearTimeout(stillTimer); if (!running) { running = true; last = performance.now() - 30; requestAnimationFrame(loop); } }
+  function still() { draw(); tv.toBlob(async b => { const d = new Uint8Array(await b.arrayBuffer()), m = new Uint8Array(9 + d.length); m[0] = 2; m.set(d, 9); if (!running) say(m.buffer); }, "image/jpeg", .9); }
+
+  // ---- what the TV does
+  function front() {
+    const [p, l] = screen === "app" ? ["demo.app." + app[0].toLowerCase().replace(/\W/g, ""), app[0]] : screen === "hdmi" ? ["demo.hdmi", "HDMI 1"]
+      : ["demo.home", { home: "Home", search: "Search", settings: "Settings" }[screen]];
+    say({ t: "fg", pkg: p, label: l, mode: "dpad", part: screen !== "app" });
+  }
+  function go(s, r = 0, c = 0) { screen = s; row = r; col = c; scale = 0; front(); move(); }
+  function open(name) { const a = [...APPS, ...SHOWS].find(x => x[0].toLowerCase() === name.toLowerCase()) || Object.values(KEY_APPS).filter(n => n.toLowerCase() === name.toLowerCase()).map(n => [n, "#3d4657"])[0];
+    if (!a) return false; wake(); app = a; playing = true; go("app"); return true; }
+  function ok() {
+    if (screen === "app") { playing = !playing; move(); return; }
+    const b = boxes().find(x => x[0] === row && x[1] === col); if (!b) return;
+    if (row < 0) { if (b[6] === "Search") { query = ""; go("search"); } else if (b[6] === "Settings") go("settings"); else go("home"); }
+    else if (screen === "settings") say({ t: "nav", m: b[6] + ": just a picture in this demo" });
+    else open(b[6]);
+  }
+  function step(dx, dy) {
+    if (screen === "app") { if (dx) { at = Math.max(0, Math.min(.999, at + dx * .03)); } move(); return; }
+    const n = rows(), low = screen === "home" ? -1 : 0;
+    row = Math.max(low, Math.min(n.length - 1, row + dy)); col = Math.max(0, Math.min((row < 0 ? TOP : n[row]).length - 1, col + dx)); scale = 0; move();
+  }
+  function wake() { if (asleep) { asleep = false; say({ t: "sleep", on: false }); move(); } }
+  function key(c) {
+    if (c === 224) return wake();
+    if (c === 26 || c === 223) { if (asleep) wake(); else { asleep = true; say({ t: "sleep", on: true }); move(); } return; }
+    if (asleep) return;
+    if (c >= 19 && c <= 22) step(c === 21 ? -1 : c === 22 ? 1 : 0, c === 19 ? -1 : c === 20 ? 1 : 0);
+    else if (c === 23 || c === 66) ok();
+    else if (c === 3) go("home"); else if (c === 4) go("home", screen === "home" ? 0 : row > 1 ? 0 : row, screen === "home" ? 0 : col);
+    else if (c === 24 || c === 25) { vol = Math.max(0, Math.min(100, vol + (c === 24 ? 2 : -2))); muted = false; volUntil = performance.now() + 1500; move(); }
+    else if (c === 164) { muted = !muted; volUntil = performance.now() + 1500; move(); }
+    else if (c === 85 && screen === "app") { playing = !playing; move(); }
+    else if (c === 89 || c === 90) step(c === 89 ? -1 : 1, 0);
+    else if (c === 67 && screen === "search") { query = query.slice(0, -1); move(); }
+    else if (c === 178) go("hdmi");
+    else if (c === 176) go("settings");
+    else say({ t: "nav", m: "That button does nothing on the pretend TV" });
+  }
+  function type(s) { if (screen !== "search") { query = ""; go("search"); } query = (query + s).slice(0, 40); row = col = 0; move(); }
+
+  // ---- the panels
+  const icon = ([n, c]) => { const k = document.createElement("canvas"); k.width = k.height = 96; const x = k.getContext("2d"); x.fillStyle = c; x.fillRect(0, 0, 96, 96);
+    x.fillStyle = "#fff"; x.font = "700 52px sans-serif"; x.textAlign = "center"; x.fillText(n[0], 48, 66); return k.toDataURL().split(",")[1]; };
+  const apps = () => say({ t: "allapps", apps: APPS.filter(a => installed.includes(a[0])).map((a, i) => ({ p: "demo.app." + a[0].toLowerCase(), l: a[0], i: icon(a), ...(i > 2 ? { u: 1 } : {}) })) });
+  const info = () => say({ ...DEMO_INFO, t: "info", saved: Math.floor(Date.now() / 1000) });
+  const routes = () => say({ t: "routes", home: setupState.home ? true : null, tailscale: setupState.tailscale ? true : null, active: connected ? "home" : "", via: "auto",
+    unset: ["home", "tailscale"].filter(k => !setupState[k]) });
+  const near = (a, b) => a + Math.round(Math.random() * b);
+
+  // ---- the guided setup: the same steps, with nothing behind them
+  const setupMsg = more => { Object.assign(setupState, more); say({ t: "setup", ...setupState, live: connected }); };
+  const NONE = { adb: true, busy: "", text: "", err: "", found: null, asking: false, tv: "", home: "192.0.2.44:5555", tailscale: "", ts: {} };
+  setupState = { ...NONE };
+  let job = 0;
+  async function load(what, total, mine) { for (let d = 0; d <= 10; d++) { if (mine !== job) return false; setupMsg({ text: `Downloading ${what}: ${Math.round(total * d / 10)} of ${total} MB` }); await wait(130); } return true; }
+  async function setup(a, addr) {
+    const mine = ++job, s = setupState, end = m => { if (mine === job) setupMsg({ busy: "", text: "", ...m }); };
+    if (["adb", "find", "use", "tsmac", "tstv"].includes(a)) setupMsg({ busy: a, err: "", asking: false, text: "" });
+    if (a === "adb") { if (await load("ADB", 17, mine)) end({ adb: true }); }
+    else if (a === "find") { setupMsg({ found: null, text: "Looking for TVs..." }); await wait(1500); end({ found: ["192.0.2.44:5555", "192.0.2.51:5555"] }); }
+    else if (a === "use") {
+      setupMsg({ tv: "", text: "Connecting..." }); await wait(900); if (mine !== job) return;
+      setupMsg({ asking: true }); await wait(3500); if (mine !== job) return;   // (someone presses Allow)
+      connected = true;
+      if (/^100\./.test(addr)) end({ asking: false, tv: "Pretend TV", tailscale: "100.64.0.10:5555" }); else end({ asking: false, tv: "Pretend TV", home: "192.0.2.44:5555" });
+      online();
+    } else if (a === "stop") setupMsg({ busy: "", asking: false });
+    else if (a === "tsmac") { if (await load("Tailscale", 23, mine)) end({ ts: { ...s.ts, mac: "login" } }); }
+    else if (a === "tsopen") { await wait(1200); end({ ts: { ...s.ts, mac: "on" } }); linked(); }
+    else if (a === "tstv") { if (await load("Tailscale", 108, mine)) { setupMsg({ text: "Installing Tailscale on the TV..." }); await wait(900); end({ ts: { ...s.ts, tv: true } }); } }
+    else if (a === "tstvopen") { await wait(1200); end({ ts: { ...s.ts, addr: "100.64.0.10" } }); linked(); }
+    else if (a === "forget") { setupMsg({ tailscale: "", ts: { mac: "none", tv: false, addr: "" } }); routes(); }
+  }
+  function linked() { const t = setupState.ts; if (t.mac === "on" && t.addr) { setupMsg({ ts: { ...t, reach: true }, tailscale: "100.64.0.10:5555" }); routes(); } }
+  function online() { say({ t: "status", s: "live", m: "Connected" }); say({ t: "away", why: "" }); routes(); front();
+    setTimeout(() => { cov.stale = false; showCover(); move(); }, 30); }
+  function fresh() {   // as on a Mac that never had the app
+    job++; connected = false; setupState = { ...NONE, adb: false, home: "", ts: { mac: "none", tv: false, addr: "" } };
+    closeSetup(); setupMsg({}); routes(); say({ t: "status", s: "", m: "No TV yet" }); say({ t: "away", why: "setup" });
+  }
+  function skip() { job++; connected = true; setupState = { ...NONE, ts: { mac: "none", tv: false, addr: "" } }; setupMsg({}); online(); closeSetup(); }
+
+  // ---- a few script commands
+  const KEYNAMES = { up: 19, down: 20, left: 21, right: 22, ok: 23, home: 3, back: 4, play: 85, sleep: 223, mute: 164 };
+  async function run(src) {
+    const mine = ++runner, out = m => say({ t: "script", m }); say({ t: "script", state: "running" }); await wait(50);
+    for (const line of src.split(/[\n;]/).map(l => l.trim()).filter(l => l && !l.startsWith("#"))) {
+      if (mine !== runner) return;
+      const [, w, rest] = line.match(/^(\S+)\s*(.*)$/), arg = rest.replace(/^"|"$/g, ""); out(line);
+      if (w in KEYNAMES) for (let i = 0; i < Math.min(20, +rest || 1); i++) { key(KEYNAMES[w]); await wait(180); }
+      else if (w === "wait") await wait(Math.min(10, parseFloat(rest) || 1) * 1000);
+      else if (w === "type") type(arg);
+      else if (w === "look") boxes().forEach(b => out(`  ${b[0] === row && b[1] === col ? ">" : " "} ${b[6]}`));
+      else if (w === "open" || w === "click") { if (w === "click") { const b = boxes().find(x => x[6].toLowerCase() === arg.toLowerCase()); if (b) { click(b[2] + 5, b[3] + 5); await wait(400); continue; } }
+        if (!open(arg)) { out(`error: no "${arg}" on the pretend TV`); break; } }
+      else { out(`error: the demo doesn't know "${w}" (the app does)`); break; }
+      await wait(250);
+    }
+    if (mine === runner) { out("done"); say({ t: "script", state: "idle" }); }
+  }
+  function click(x, y) { const b = boxes().find(b => x >= b[2] && x <= b[2] + b[4] && y >= b[3] && y <= b[3] + b[5]);
+    if (screen === "app") ok(); else if (b) { row = b[0]; col = b[1]; scale = 0; move(); setTimeout(ok, 160); } }
+  function record(m) { const n = Object.keys(KEYNAMES).find(k => KEYNAMES[k] === m.c);
+    const line = m.t === "enter" ? "ok" : m.t === "key" ? n : m.t === "text" ? `type "${m.s}"` : m.t === "app" ? `open "${KEY_APPS[m.a]}"` : ""; if (line) say({ t: "rec", line }); }
+
+  let turn = 0;
+  function on(m) {
+    if (rec) record(m);
+    const input = ["key", "enter", "text", "click", "wheel", "app", "search", "launch", "system", "input", "touch"].includes(m.t);
+    if (input && !connected) return;
+    if (m.t === "key") key(m.c); else if (m.t === "enter") key(23); else if (m.t === "text") { if (!asleep) type(m.s); }
+    else if (m.t === "click") click(m.x, m.y);
+    else if (m.t === "wheel") { turn += m.dy || 0; if (Math.abs(turn) > 60) { step(0, turn > 0 ? 1 : -1); turn = 0; } }
+    else if (m.t === "app") open(KEY_APPS[m.a]);
+    else if (m.t === "launch") open((APPS.find(a => "demo.app." + a[0].toLowerCase() === m.p) || [""])[0]);
+    else if (m.t === "search") { wake(); query = ""; go("search"); }
+    else if (m.t === "system") { wake(); if (m.a === "settings" || m.a === "quick") go("settings"); else say({ t: "nav", m: "Not on the pretend TV" }); }
+    else if (m.t === "input") { wake(); go("hdmi"); }
+    else if (m.t === "allapps") apps();
+    else if (m.t === "uninstall") { const a = APPS.find(a => "demo.app." + a[0].toLowerCase() === m.p); if (a) { installed = installed.filter(n => n !== a[0]); say({ t: "nav", m: a[0] + " uninstalled" }); apps(); if (screen === "home") { col = 0; move(); } } }
+    else if (m.t === "closeapp") go("home");
+    else if (m.t === "inputs") say({ t: "inputs", list: [{ id: "1", name: "HDMI 1", plugged: true }] });
+    else if (m.t === "health") say({ t: "health", wifi: { rssi: near(-58, 6), ssid: "Example Wi-Fi", ghz: 5.2, mbps: 866 }, storage: { free: 7.4e9, total: 16e9 }, memory: { free: 6.6e8, total: 2.5e9 }, uptime: 93000, route: "home network" });
+    else if (m.t === "info") info(); else if (m.t === "raw") say({ t: "raw", raw: DEMO_INFO.raw });
+    else if (m.t === "xray") say({ t: "xray", w: 3840, h: 2160, hz: 60, app: screen === "app" ? app[0] : "Home", appk: 212000, totalk: 2451288, availk: near(650000, 40000), rssi: -56, ch: 149,
+      bps: running ? near(4200000, 900000) : 900, cpu: running ? near(48, 20) : near(9, 6), temp: 58, hot: 0, vh: { sharp: 1080, balanced: 720, smooth: 540 }[quality], fps: running ? near(43, 4) : 0, behind: running ? .1 : null });
+    else if (m.t === "quality") { quality = m.q; say({ t: "quality", q: quality }); }
+    else if (m.t === "audio") { audio = m.mode; say({ t: "audio", mode: audio }); }
+    else if (m.t === "stills") { stills = m.on; say({ t: "stills", on: stills }); if (stills) still(); }
+    else if (m.t === "setup" && m.a !== "look") setup(m.a, m.addr || ""); else if (m.t === "setup") setupMsg({});
+    else if (m.t === "run") run(m.src); else if (m.t === "stopscript") { runner++; say({ t: "script", m: "stopped" }); say({ t: "script", state: "idle" }); }
+    else if (m.t === "scripts" || m.t === "savescript" || m.t === "delscript") {
+      const r = { t: "scripts" }; if (m.t === "savescript") { scripts[m.n] = m.src; r.saved = m.n; } if (m.t === "delscript") { delete scripts[m.n]; r.gone = m.n; }
+      say({ ...r, list: Object.entries(scripts).map(([n, s]) => ({ n, s })) }); }
+    else if (m.t === "record") { rec = m.on; if (!m.on) say({ t: "rec", off: true }); }
+    else if (m.t === "reboot") { connected = false; say({ t: "status", s: "reconnecting", m: "Lost the TV. Reconnecting..." }); say({ t: "away", why: "gone" });
+      setTimeout(() => { connected = true; screen = "home"; row = col = 0; online(); }, 4000); }
+  }
+  class Pretend {
+    constructor() { sock = this; this.readyState = 0; setTimeout(() => { this.readyState = 1; this.onopen(); this.hello(); }, 60); }
+    send(s) { on(JSON.parse(s)); }
+    hello() { say({ t: "hello", run: "demo" }); say({ t: "apps", installed: Object.keys(KEY_APPS) }); say({ t: "quality", q: quality }); say({ t: "stills", on: true });
+      say({ t: "shortdelay", on: true, fast: true }); say({ t: "audio", mode: audio }); setupState.ts = { mac: "none", tv: false, addr: "" }; setupMsg({}); online();
+      if (location.hash === "#setup") setTimeout(fresh, 100); }
+  }
+  window.WebSocket = Pretend;
+  window.fetch = async () => { draw(); return new Response(await new Promise(ok => tv.toBlob(ok, "image/png"))); };   // (the screenshot button)
+  return { fresh, skip, tv, state: () => ({ screen, row, col, query, asleep, connected, playing, app: app && app[0], home: setupState.home, tailscale: setupState.tailscale }) };
+})();
+
+addEventListener("DOMContentLoaded", () => {
+  const bar = document.createElement("div"); bar.id = "demobar";
+  bar.innerHTML = '<span><b>Demo.</b> The TV is only drawn, and nothing leaves this page.</span><button></button>';
+  const b = bar.querySelector("button"), label = () => b.textContent = suView ? "Skip the setup" : "Try the setup";
+  b.onclick = () => { suView ? demo.skip() : demo.fresh(); setTimeout(label, 50); };
+  document.body.append(bar); setInterval(label, 300);
+});
+</script>
+<script>
+"use strict";
+// The page is the app's window (which marks itself with this handler), not a web site.
+const inApp = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ftvr;
+if (!inApp) {
+  document.body.className = "notapp";
+  document.body.textContent = "Open the Couch Remote app to use the remote.";
+  throw new Error("not in the app");   // nothing below runs: no connection to the server or the TV
+}
+const TOKEN = new URLSearchParams(location.search).get("t");
+const cv = document.getElementById("screen"), ctx = cv.getContext("2d");
+const $ = id => document.getElementById(id);
+// Why there is no picture to see; stale: the one there is the last from before (see showCover()).
+const cov = { away: "", asleep: false, saver: false, waking: false, blank: null, stale: false };
+let stillShown = false, liveGen = 0, cfgKey = "", ws, decoder = null, codec = null, haveKey = false, W = 1920, H = 1080, frames = 0;
+
+let serverRun = null;   // the server restarted with new page code: reload (see SERVER_RUN)
+function status(s, m) { $("dot").className = s; $("status").textContent = m; }
+// Tell the server's journal (dev/log) what went wrong here, and which message is up.
+let reports = 0;
+let came = 0, shown = 0, stuck = 0;   // frames that came and were shown since the decoder was made
+function report(k, m) { if (reports++ < 200) send({ t: "note", k, m: String(m).slice(0, 300) }); }
+addEventListener("error", e => { if (!/^ResizeObserver loop/.test(e.message)) report("error", `${e.message} (line ${e.lineno})`); });   // (that one is harmless)
+addEventListener("unhandledrejection", e => report("error", "promise: " + (e.reason && e.reason.message || e.reason)));
+function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+
+function makeDecoder() {
+  if (decoder) { try { decoder.close(); } catch (e) {} }
+  decoder = new VideoDecoder({
+    output: f => {
+      frames++; shown++;
+      if (!stillShown) ctx.drawImage(f, 0, 0, cv.width, cv.height);
+      f.close();
+      if (cov.stale && !cov.saver && !cov.away) { cov.stale = false; showCover(); }
+    },
+    error: e => { console.warn(e); report("decoder", e.message || e); haveKey = false; setTimeout(() => { makeDecoder(); send({t:"rv"}); }, 200); }
+  });
+  decoder.configure({ codec, optimizeForLatency: true });
+  haveKey = false; came = shown = stuck = 0;
+}
+
+let cfgBusy = false, early = [];   // frames that arrive while the decoder is being made
+async function onCfg(m) {
+  if (!("VideoDecoder" in window)) { status("", "The picture needs a newer macOS"); return; }
+  const key = m.codec + "@" + m.w + "x" + m.h;
+  if (key === cfgKey && (cfgBusy || decoder && decoder.state === "configured")) return;
+  cfgKey = key; codec = m.codec; cfgBusy = true; early = [];
+  const ok = await VideoDecoder.isConfigSupported({ codec }).catch(() => ({ supported: false }));
+  if (key !== cfgKey) return;   // another size came meanwhile
+  cfgBusy = false;
+  if (!ok.supported) { status("", "This Mac can't decode " + codec); return; }
+  makeDecoder();
+  early.splice(0).forEach(decodeFrame);   // the key frame is among them, or on its way
+}
+function decodeFrame(buf) {
+  if (cfgBusy) { if (early.length < 60) early.push(buf); return; }
+  if (!decoder || decoder.state !== "configured") return;
+  came++;
+  const dv = new DataView(buf), key = dv.getUint8(0) === 1;
+  if (!haveKey) { if (!key) return; haveKey = true; }
+  if (decoder.decodeQueueSize > 6) { haveKey = false; send({t:"rv"}); return; }
+  decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta",
+    timestamp: Number(dv.getBigUint64(1)), data: new Uint8Array(buf, 9) }));
+}
+
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws?t=${encodeURIComponent(TOKEN)}`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => { status("connecting", "Waiting for video..."); send({t:"visible", on: !document.hidden}); };
+  ws.onclose = () => { status("", "Disconnected from the local server. Retrying..."); setTimeout(connect, 1500); };
+  ws.onmessage = ev => {
+    if (typeof ev.data === "string") {
+      const m = JSON.parse(ev.data);
+      if (m.t === "hello") { if (serverRun && serverRun !== m.run) location.reload(); serverRun = m.run;
+                                 if (rec) recMsg({off:true}); }   // a new connection: the recording ended with the old one
+      else if (m.t === "status") status(m.s, m.m);
+      else if (m.t === "cfg") { W = m.w; H = m.h; sizeCanvas(); onCfg(m); }
+      else if (m.t === "size") { W = m.w; H = m.h; sizeCanvas(); }
+      else if (m.t === "fg") { fgLabel = m.label || m.pkg || "-"; fgRaw = m.pkg || "-"; showFg();
+        if (fgPkg !== (m.pkg || "")) blankAgain(); fgPart = !!m.part;
+        fgPkg = m.pkg || ""; fgMode = m.mode || ""; updateCloseLabel(); noteRecent(fgPkg); }
+      else if (m.t === "allapps") { if (!m.err) { allApps = m.apps; renderApps(); updateCloseLabel(); noteRecent(fgPkg); }
+        else if (!allApps) $("applist").innerHTML = '<div class="note">Could not read the app list</div>'; }
+      else if (m.t === "inputs") showInputs(m);
+      else if (m.t === "script") scriptMsg(m);
+      else if (m.t === "scripts") showScripts(m);
+      else if (m.t === "rec") recMsg(m);
+      else if (m.t === "health") showHealth(m);
+      else if (m.t === "info") showInfo(m);
+      else if (m.t === "raw") { if (!m.err) { liveRaw = true; setRaw(m.raw); if (privateValues.length) noteChanges(); } }   // (the next reading tries again)
+      else if (m.t === "blank") { if (!m.err) { cov.blank = m; showCover(); } }   // (an error there needs no popup)
+      else if (m.t === "xray") showXray(m);   // shows its own error, not a popup every reading
+      else if (m.err) showNav(m.err);
+      else if (m.t === "apps") document.querySelectorAll("[data-app]").forEach(b => {
+        if (b.dataset.tip === undefined) b.dataset.tip = b.title;   // remember "Netflix" etc.
+        b.disabled = !m.installed.includes(b.dataset.app);
+        b.title = b.disabled ? b.dataset.tip + " (not installed)" : b.dataset.tip; });
+      else if (m.t === "nav") showNav(m.m);
+      else if (m.t === "sleep") showSleep(m.on);
+      else if (m.t === "saver") { cov.saver = m.on; cov.stale = cov.stale || m.on; showWaking(false); }
+      else if (m.t === "away") { cov.away = m.why; cov.stale = cov.stale || !!m.why; showCover(); if (m.why === "setup") openSetup("tv"); }
+      else if (m.t === "quality") { document.querySelectorAll("#quality button").forEach(b =>
+        b.classList.toggle("on", b.dataset.q === m.q)); picQ = m.q; showPicOptions(); }
+      else if (m.t === "routes") showRoutes(m);
+      else if (m.t === "setup") { su = m; showSetup(); }
+      else if (m.t === "audio") { audioMode = m.mode; document.querySelectorAll("#soundmenu button").forEach(b =>
+        b.classList.toggle("on", b.dataset.a === m.mode));
+        $("soundbtn").querySelector("span").textContent = SOUND_LABEL[m.mode] || "TV";
+        if (m.mode !== "off") ensureAudio(); }
+      else if (m.t === "live") { liveGen++; setStill(false); }
+      else if (m.t === "shortdelay") { document.querySelectorAll("#delayseg button").forEach(b =>
+        b.classList.toggle("on", b.dataset.d === (m.on ? "1" : "0"))); picFast = m.fast; showPicOptions(); }
+      else if (m.t === "stills") { stillsOn = m.on; document.querySelectorAll("#stills button").forEach(b =>
+        b.classList.toggle("on", b.dataset.s === (m.on ? "1" : "0"))); if (!m.on) { liveGen++; setStill(false); } }
+      return;
+    }
+    const kind = new DataView(ev.data).getUint8(0);
+    if (kind === 2) showStill(ev.data);
+    else if (kind === 3) playPCM(ev.data);
+    else decodeFrame(ev.data);
+  };
+}
+
+// ---- full-size canvas, fitted to the window
+// The canvas always has the TV's full resolution: video frames are scaled up into it
+// and sharp stills are drawn 1:1, so switching between them never changes the layout.
+function sizeCanvas() {
+  const cw = 1920, ch = Math.round(1920 * H / W);
+  if (cv.width !== cw || cv.height !== ch) {
+    cv.width = cw; cv.height = ch;
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+  }
+  fit();
+}
+function fit() {
+  const v = $("view"), cs = getComputedStyle(v);
+  const aw = v.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const ah = v.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  const ar = cv.width / cv.height, w = Math.max(1, Math.min(aw, ah * ar));
+  cv.style.width = w + "px"; cv.style.height = (w / ar) + "px";
+}
+new ResizeObserver(fit).observe($("view"));
+sizeCanvas();
+
+// One indicator: frames per second while the picture moves, "Sharp" while a full-resolution still is shown.
+function showRate() { const r = $("rate");
+  r.classList.toggle("sharp", stillShown);
+  r.textContent = stillShown ? "Sharp" : frames + " fps";
+  r.title = stillShown ? "Nothing on the TV is moving, so this is a full-resolution screenshot"
+    : "Frames per second. The TV only sends a new frame when something on screen moves, so a still screen shows 0."; }
+function setStill(on) { stillShown = on; showRate(); }
+async function showStill(buf) {
+  const gen = liveGen;
+  try {
+    const bmp = await createImageBitmap(new Blob([new Uint8Array(buf, 9)], { type: "image/jpeg" }));
+    if (gen === liveGen) { ctx.drawImage(bmp, 0, 0, cv.width, cv.height); setStill(true); }
+    bmp.close();
+  } catch (e) { console.warn("still", e); }
+}
+let stillsOn = true;
+// At 1080p the picture's options don't apply: the video is already full resolution (no sharp
+// stills), and the delay is always shortened (it costs no smoothness there). Hide them then;
+// the saved choices count again at 720p and 540p. With x264 (picFast) the delay is always short.
+let picQ = "", picFast = false;
+function showPicOptions() {
+  $("stillsrow").hidden = picQ === "sharp";
+  $("delayrow").hidden = picQ === "sharp" || picFast;
+  $("qnote").textContent = (picFast ? QNOTE_FAST : QNOTE)[picQ] || "";
+}
+document.querySelectorAll("#delayseg button").forEach(b => b.onclick = () => send({t:"shortdelay", on: b.dataset.d === "1"}));
+document.querySelectorAll("#stills button").forEach(b => b.onclick = () => send({t:"stills", on: b.dataset.s === "1"}));
+
+// ---- said over the picture when there is none to see: the most important reason, or nothing
+function coverNow() {
+  const wake = c => [["Wake", () => { send({t:"key", c}); showWaking(true); }]];
+  if (cov.away && !navigator.onLine) return { hide: true, icon: "tv", title: "This Mac is offline",
+    text: "Connect it to a network to reach the TV." };
+  if (cov.away === "setup") return { hide: true, icon: "tv", title: "No TV yet", text: "", buttons: [["Set up", () => openSetup("tv")]] };
+  if (cov.away === "gone") return { hide: true, icon: "tv", title: "Can't reach the TV",
+    text: "It may be unplugged, restarting or off the network. The picture comes back by itself.",
+    buttons: [["Find it again", () => openSetup("tv")]] };   // (routers give out new addresses)
+  if (cov.away) return { hide: true, icon: "tv", title: "The TV isn't ready yet",
+    text: "It answers, but doesn't accept the connection. If it asks whether to allow this Mac, choose Allow." };
+  if (cov.waking && (cov.asleep || cov.saver)) return { hide: true, icon: "sun", title: "Waking the TV...", text: "" };
+  if (cov.asleep) return { hide: true, icon: "moon", title: "The TV is sleeping", text: "", buttons: wake(224) };
+  if (cov.saver) return { hide: true, icon: "moon", title: "The screensaver is on",
+    text: "Its picture is paused here to give the TV a rest.",
+    buttons: [...wake(4), ["Show", () => send({t:"showsaver"})]] };   // (Back ends it)
+  const b = cov.blank, app = b && b.app || "This app";
+  const reason = b && blackFor > 0 && {
+    airplay: ["AirPlay is playing on the TV", "AirPlay video goes straight to the TV's screen, so it can't be shown here.", "AirPlay video"],
+    hdmi: [`The TV is on ${/\d/.test(app) ? app : "an HDMI input"}`, b.plugged === false
+      ? "The TV says nothing is plugged in there."
+      : "Its picture goes straight to the TV's screen, so it can't be shown here.", "an HDMI input's picture"],
+    protected: ["Protected video", `${app} doesn't allow its picture to be copied, so it only shows on the TV.`, "protected video"],
+    direct: ["Only visible on the TV", "This video goes straight to the TV's screen, so it can't be shown here.", "this video"],
+  }[b.why];
+  if (reason) return { hide: cov.stale, icon: "tv", title: reason[0], text: reason[1] + " The remote's buttons still work.", what: reason[2] };
+  return cov.stale ? { hide: true } : null;
+}
+let coverSaid = "";
+function showCover() {
+  const c = coverNow(), el = $("cover");
+  const said = c ? c.title || "(hidden)" : "";
+  if (said !== coverSaid) { coverSaid = said; report("cover", said || "none"); }
+  $("view").classList.toggle("covered", !!c && !!c.hide);
+  el.classList.toggle("on", !!c && !!c.title);
+  if (!c || !c.title) return;
+  el.querySelector("svg").innerHTML = ICONS[c.icon];
+  el.querySelector("b").textContent = c.title;
+  el.querySelector("span").textContent = c.text;
+  el.querySelector("div").replaceChildren(...(c.buttons || []).map(([label, act]) => {
+    const b = document.createElement("button");
+    b.textContent = label; b.onclick = () => { act(); cv.focus(); };
+    return b; }));
+}
+addEventListener("online", showCover); addEventListener("offline", showCover);
+
+// ---- why the picture is black: AirPlay, copy-protected video and HDMI inputs can't be mirrored.
+// The page looks at its own picture once a second and asks the TV only while it is black.
+const probe = document.createElement("canvas"); probe.width = 32; probe.height = 18;
+const probeCtx = probe.getContext("2d", { willReadFrequently: true });
+let blackFor = 0;   // seconds in a row
+let askIn = 2, asked = 0;   // seconds until the TV is asked (0.5 s of work for it), times asked for this app
+function pictureBlack() {   // mostly: subtitles or the player's controls may be over it
+  probeCtx.drawImage(cv, 0, 0, 32, 18);
+  const d = probeCtx.getImageData(0, 0, 32, 18).data;
+  let dark = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i] < 24 && d[i+1] < 24 && d[i+2] < 24) dark++;
+  return dark >= 0.8 * d.length / 4;
+}
+function watchBlack() {
+  if (document.hidden) return;
+  const live = decoder && $("dot").className === "live" && !cov.asleep && !cov.stale;
+  const was = blackFor;
+  blackFor = live && pictureBlack() ? blackFor + 1 : 0;
+  if (!blackFor) cov.blank = null;
+  if (!blackFor !== !was) showCover();   // (another page's answer may be here already)
+  if (!blackFor) { askIn = 2; asked = 0; return; }
+  if (--askIn > 0) return;
+  send({t:"blank"}); asked++;
+  // Then seldom: the reason only changes with the app (blankAgain). Not for HDMI, where another input
+  // may be chosen; that question is a quick one.
+  const why = cov.blank && cov.blank.why;
+  askIn = asked < 2 || why === "hdmi" ? 4 : why ? 60 : 20;
+}
+setInterval(watchBlack, 1000);
+setInterval(() => {   // the picture comes, but the page shows none of it
+  if (!document.hidden && came && !shown && ++stuck === 3) report("stuck", `${came} frames came, none is shown (${haveKey ? "decoder" : "no key frame"})`);
+}, 1000);
+function blankAgain() { asked = 0; askIn = Math.min(askIn, 2); }   // another app is in front
+
+// ---- System X-Ray: the TV's display, memory and network figures over the picture, read by the
+// server's helper the way Amazon's X-Ray reads them. Asked for every 1.5 s while it is on.
+let xrayTimer = null;
+const XRAY_APP = "#6ea8ff", XRAY_OTHER = "#8b93a3";   // the free part is the bar's own green
+const escHtml = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;"}[c]));
+const fmtKB = k => { const mb = k * 1024 / 1e6; return mb >= 1000 ? (mb / 1000).toFixed(1) + " GB" : mb.toFixed(1) + " MB"; };
+const fmtBps = b => b == null ? "\u2026" : b >= 1e6 ? (b / 1e6).toFixed(1) + " Mbps" : b >= 1e3 ? (b / 1e3).toFixed(1) + " kbps" : b + " bps";
+function setXray(on) {
+  localStorage.setItem("xray", on ? "1" : "0");
+  document.querySelectorAll("#xrayseg button").forEach(b => b.classList.toggle("on", b.dataset.x === (on ? "1" : "0")));
+  clearInterval(xrayTimer); xrayTimer = null;
+  $("xray").classList.toggle("on", on); xrayPast = {cpu: [], bps: []};
+  if (!on) return;
+  $("xray").innerHTML = '<div class="g"><span class="s">Reading the TV\u2026</span></div>';
+  send({t:"xray"});
+  xrayTimer = setInterval(() => { if (!document.hidden) send({t:"xray"}); }, 1500);
+}
+let xrayPast = {cpu: [], bps: []};
+function spark(v, top) {   // the last minute as a line, newest at the right
+  if (v.length < 2) return '<svg></svg>';
+  return `<svg viewBox="0 0 39 14" preserveAspectRatio="none"><polyline points="${v.map((y, i) =>
+    `${39 - v.length + 1 + i},${(13 - 12 * Math.min(1, y / top)).toFixed(1)}`).join(" ")}"/></svg>`; }
+function placeXray() {   // under the picture if that much of the window is free
+  $("xray").classList.toggle("below", $("view").getBoundingClientRect().bottom - $("pic").getBoundingClientRect().bottom > 96); }
+function showXray(m) {
+  if (!xrayTimer) return;
+  if (m.err) { $("xray").innerHTML = '<div class="g"><span class="s">X-Ray: the TV did not answer</span></div>'; return; }
+  // Amber only where it explains a picture that lags or an app that struggles.
+  const g = [], bad = on => on ? " bad" : "";
+  const box = (title, big, line, warn, mid = "", warnLine = false) => g.push(`<div class="g"><span class="h">${title}</span>
+    <span class="big${bad(warn)}">${big}</span>${mid}<span class="s${bad(warnLine)}">${line}</span></div>`);
+  const late = m.behind != null && m.behind >= 0.6;
+  box("PICTURE", m.fps ? `${m.fps} <small>fps</small>` : "Still",
+    m.behind == null ? "Nothing is moving" : m.behind < 0.2 ? "Up to date" : `${m.behind.toFixed(1)} s behind the TV`, false,
+    `<span class="s">${m.vh ? m.vh + "p here" : ""}${m.h ? `, TV ${m.h === 2160 ? "4K" : m.h + "p"} ${Math.round(m.hz)} Hz` : ""}</span>`, late);
+  if (m.cpu != null) xrayPast.cpu.push(m.cpu); if (m.bps != null) xrayPast.bps.push(m.bps);
+  for (const k in xrayPast) xrayPast[k] = xrayPast[k].slice(-40);   // the last minute
+  if (m.cpu != null || m.temp != null)
+    box("PROCESSOR", m.cpu != null ? `${m.cpu}<small>%</small>` : "\u2013",
+      (m.temp != null ? m.temp + " \u00b0C" : "") + (m.hot ? ", slowed by heat" : ""), m.cpu >= 90, spark(xrayPast.cpu, 100), m.hot > 0);
+  if (m.totalk) {
+    const app = m.appk || 0, pct = k => (100 * k / m.totalk).toFixed(1) + "%", low = m.availk / m.totalk < .12;
+    box("MEMORY", `${size(m.availk * 1024)} <small>free</small>`, `${escHtml(m.app || "App")} uses ${m.appk != null ? fmtKB(app) : "\u2013"}`, low,
+      `<span class="bar"><i style="width:${pct(app)};background:${XRAY_APP}"></i><i style="width:${pct(Math.max(0, m.totalk - m.availk - app))};background:${XRAY_OTHER}"></i></span>`);
+  }
+  const bars = m.rssi == null ? 0 : m.rssi >= -55 ? 4 : m.rssi >= -67 ? 3 : m.rssi >= -75 ? 2 : 1;   // as in the TV tab
+  const sig = [5, 7, 9, 11].map((h, i) => `<i style="height:${h}px" class="${i < bars ? "on" : ""}"></i>`).join("");
+  box("NETWORK", `\u2193 ${fmtBps(m.bps)}`, m.rssi == null ? "Wired" :
+    `<span class="sig">${sig}</span>${["", "Weak", "Fair", "Good", "Excellent"][bars]} (${m.rssi} dBm)`, false,
+    spark(xrayPast.bps, Math.max(1e6, ...xrayPast.bps)), bars === 1);
+  $("xray").innerHTML = g.join(""); placeXray();
+}
+addEventListener("resize", placeXray);
+document.querySelectorAll("#xrayseg button").forEach(b => b.onclick = () => setXray(b.dataset.x === "1"));
+setXray(localStorage.getItem("xray") === "1");
+// This button only hides the remote; the window's green button is the real full screen.
+function pictureOnly(on) {
+  document.body.classList.toggle("picfs", on);
+  $("fs").classList.toggle("on", on); cv.focus(); }
+$("fs").onclick = () => pictureOnly(!document.body.classList.contains("picfs"));
+
+// ---- sound: raw 16-bit stereo PCM at 48 kHz, scheduled back to back with a small buffer
+let actx = null, nextT = 0, audioMode = "off";
+function ensureAudio() {
+  try {
+    if (!actx) actx = new AudioContext({ sampleRate: 48000, latencyHint: "interactive" });
+    if (actx.state === "suspended") actx.resume();
+  } catch (e) { console.warn("audio", e); }
+}
+function playPCM(buf) {
+  if (!actx || audioMode === "off" || actx.state !== "running") return;
+  const n = (buf.byteLength - 9) >> 2;
+  if (n <= 0) return;
+  const pcm = new Int16Array(buf.slice(9, 9 + n * 4));
+  const ab = actx.createBuffer(2, n, 48000), L = ab.getChannelData(0), R = ab.getChannelData(1);
+  for (let i = 0; i < n; i++) { L[i] = pcm[2 * i] / 32768; R[i] = pcm[2 * i + 1] / 32768; }
+  const src = actx.createBufferSource(); src.buffer = ab; src.connect(actx.destination);
+  const now = actx.currentTime;
+  if (nextT < now + 0.02 || nextT > now + 0.35) nextT = now + 0.08;  // resync: keep delay low
+  src.start(nextT); nextT += ab.duration;
+}
+const SOUND_LABEL = { off: "TV", both: "TV + Mac", mac: "Mac" };
+function closeSoundMenu() { $("soundmenu").classList.remove("open"); $("soundbtn").classList.remove("open"); }
+$("soundbtn").onclick = () => { const open = !$("soundmenu").classList.contains("open");
+  $("soundmenu").classList.toggle("open", open); $("soundbtn").classList.toggle("open", open); };
+document.querySelectorAll("#soundmenu button").forEach(b => b.onclick = () => {
+  if (b.dataset.a !== "off") ensureAudio();   // sound may only start after a click
+  send({t:"audio", mode:b.dataset.a}); closeSoundMenu(); });
+document.addEventListener("pointerdown", e => {
+  if ($("soundmenu").classList.contains("open") && !$("soundwrap").contains(e.target)) closeSoundMenu(); }, true);
+// After a reload the page may need one click or key press before it may play sound.
+["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, () => { if (audioMode !== "off") ensureAudio(); }));
+
+// ---- route switch: the route in use is highlighted; unreachable ones are greyed out
+function showRoutes(m) {
+  $("routes").classList.toggle("fixed", m.via === "fixed");
+  $("routerow").style.display = m.via === "fixed" ? "none" : "";
+  $("via").textContent = m.active ? " via " + (m.active === "home" ? "home network" : "Tailscale") : "";
+  document.querySelectorAll("#routes button").forEach(b => {
+    const r = b.dataset.r, up = m[r];
+    b.classList.toggle("unset", m.unset.includes(r));
+    b.classList.toggle("on", m.active === r);
+    b.classList.toggle("up", up === true);
+    b.classList.toggle("down", up === false);
+    b.classList.toggle("off", up === false && m.active !== r);
+    b.title = up === false ? (r === "home" ? "Offline: the TV isn't on this network" : "Offline: the TV can't be reached over Tailscale")
+            : (up ? "Online" : "Checking\u2026") + (m.active === r ? ", in use" : up ? ": click to switch to it" : "");
+    if (m.unset.includes(r)) b.title = "Not set up yet: click to set it up";
+  });
+}
+document.querySelectorAll("#routes button").forEach(b => b.onclick = () => {
+  if (b.classList.contains("unset")) { openSetup(b.dataset.r === "home" ? "tv" : "away"); return; }
+  if (b.classList.contains("off") || b.classList.contains("on")) return;
+  send({t:"via", v:b.dataset.r}); });
+
+// ---- the guided setup: "tv" connects a TV, "away" sets up Tailscale. The server does the work and
+// sends how far it is (class Setup); the steps here follow from that.
+let su = null, suView = "", suOn = false, suDone = false, suHtml = "", suTimer = null;   // suOn: "ADB debugging is on" was clicked
+const suBusy = (...jobs) => su.busy && jobs.includes(su.busy) ? `<div class="busy">${escHtml(su.text || "Working...")}</div>` : "";
+const suErr = on => on && su.err ? `<div class="err" role="alert">${escHtml(su.err)}</div>` : "";
+const suBtn = (a, label, cls = "", extra = "") => `<button data-a="${a}" class="${cls}" ${extra}>${label}</button>`;
+function suSteps(steps) {   // [title, done, body]: the first one that isn't done is open
+  const now = steps.findIndex(x => !x[1]);
+  return steps.map(([title, done, body], i) => `<div class="st ${done ? "ok" : i === now ? "now" : "later"}"${i === now ? ' aria-current="step"' : ""}><i>${done ? "\u2713" : i + 1}</i>
+    <div><b>${title}</b>${i === now || done && body.keep ? body.html || body : ""}</div></div>`).join("");
+}
+function setupTv() {
+  const ip = a => escHtml(a.replace(/:5555$/, ""));
+  const adb = su.adb ? "" : `<p>The app talks to the TV with ADB, a small free tool from Google (17&nbsp;MB). It stays in this app's own folder.</p>
+    ${suBusy("adb") || `<div class="go">${suBtn("adb", "Download", "main")}</div>`}${suErr(true)}
+    <small>Downloading it means accepting Google's <a href="https://developer.android.com/studio/releases/platform-tools">Android SDK terms</a>.</small>`;
+  const debug = `<ol><li>On the TV, open <b>Settings</b>, then <b>My Fire TV</b> (on some TVs <b>Device &amp; Software</b>).</li>
+    <li>Open <b>Developer options</b> and turn on <b>ADB debugging</b>.</li></ol>
+    <small>No Developer options? Open <b>About</b> next to it, press OK on the first line seven times, then go back.</small>
+    <small>The newest Fire TV sticks run Vega OS instead of Android and can't be used.</small>
+    <div class="go">${suBtn("on", "It's on", "main")}</div>`;
+  const list = su.found && su.found.length ? `<div class="tvs">${su.found.map(a =>
+      `<div><span>${ip(a)}</span>${suBtn("use", "Connect", "", `data-addr="${escHtml(a)}"`)}</div>`).join("")}</div>
+      <small>More than one? The TV shows its own address in Settings, under About, then Network.</small>`
+    : su.found && !su.busy ? `<p>No TV answered. Check that the TV is on, on the same network as this Mac, and that ADB debugging is on.</p>
+      <small>macOS may also be blocking it: System Settings, Privacy &amp; Security, Local Network.</small>` : "";
+  const ask = su.asking ? `<p>The TV is asking whether to allow this Mac. On the TV, tick <b>Always allow from this computer</b>, then choose <b>Allow</b> (or <b>OK</b>).</p>` : "";
+  const find = ask || suBusy("use") ? `${ask || suBusy("use")}<div class="go">${su.asking ? suBtn("again", "Ask again") : ""}${suBtn("stop", "Cancel", "plain")}</div>`
+    : `${suBusy("find") || list}${suErr(true)}<div class="go">${su.busy ? "" : suBtn("find", "Search again")}
+      <input id="suaddr" placeholder="or type its address" aria-label="The TV's address" spellcheck="false" autocomplete="off">${suBtn("typed", "Connect")}</div>`;
+  return `<h1>Set up your TV</h1><p class="lead">It takes about two minutes, and you need the TV's own remote once.</p>` + suSteps([
+    ["Get ADB", su.adb, adb],
+    ["Turn on ADB debugging on the TV", su.adb && (suOn || suDone), debug],
+    [su.asking ? "Allow this Mac on the TV" : "Find the TV", suDone, find],
+    [suDone ? `Connected to ${escHtml(su.tv || "the TV")}` : "Use it", false,
+      `<p>That's it. To reach the TV away from home too, set up Tailscale, a free private network. You can also do that later.</p>
+       <div class="go">${suBtn("close", "Start using it", "main")}${suBtn("away", "Set up Tailscale")}</div>`],
+  ]);
+}
+function setupAway() {
+  const t = su.ts || {}, mac = t.mac === "on", tv = !!t.addr;
+  const macBody = !t.mac ? `<p>Checking...</p>`
+    : t.mac === "none" ? `<p>Tailscale's own installer opens after the download (23&nbsp;MB). Follow its steps; the app opens when it's done.</p>
+        ${suBusy("tsmac") || `<div class="go">${suBtn("tsmac", "Download Tailscale", "main")}</div>`}`
+    : `<p>${t.mac === "login" ? "Sign in to Tailscale, or make a free account." : "Open it and turn it on."} Its icon is in the menu bar.</p>
+        <div class="go">${suBtn("tsopen", "Open Tailscale", "main")}</div>`;
+  const tvBody = !su.live ? `<p>Connect the TV over the home network first.</p>`
+    : t.tv ? `<p>Open it on the TV, choose <b>Log in</b> and scan the code with your phone. Use the <b>same account</b> as on this Mac, and allow the VPN when the TV asks.</p>
+        <div class="go">${suBtn("tstvopen", "Open it on the TV", "main")}</div>`
+    : `<p>The app isn't in Amazon's store, so this gets it from Tailscale (108&nbsp;MB) and installs it on the TV.</p>
+        ${suBusy("tstv") || `<div class="go">${suBtn("tstv", "Install it on the TV", "main")}</div>`}`;
+  const link = su.tailscale && !(mac && tv && t.reach === false) ? ""
+    : t.reach === false ? `<p>The TV is on Tailscale, but this Mac can't reach it. Check that both use the same account.</p>`
+    : `<p>Checking...</p>`;
+  const done = !!su.tailscale;
+  return `<h1>Reach the TV away from home</h1><p class="lead">Tailscale is a free private network between your own devices. You need an account with it.</p>` + suSteps([
+      ["Tailscale on this Mac", mac || done, macBody],
+      ["Tailscale on the TV", tv || done, tvBody],
+      ["Connect them", done, link],
+    ]) + (done ? `<div class="st ok"><i>\u2713</i><div><b>Ready</b><p>Away from home, the app switches to Tailscale by itself.</p>
+        <small>Sign-ins run out after a while (usually 180 days). To avoid that, turn off key expiry for the TV in
+        <a href="https://login.tailscale.com/admin/machines">Tailscale's list of machines</a>.</small>
+        <div class="go">${suBtn("close", "Done", "main")}${suBtn("forget", "Stop using Tailscale", "plain")}</div></div></div>`
+      : suBusy("use") + suErr(true) + `<div class="go"><input id="suaddr" placeholder="or type its 100.x address" aria-label="The TV's Tailscale address" spellcheck="false" autocomplete="off">${suBtn("typed", "Connect")}</div>`);
+}
+function showSetup() {
+  if (!suView || !su) return;
+  if (suView === "tv" && su.tv && !su.busy && !su.err && suWait) { suWait = false; suDone = true; }
+  const x = su.home || su.tailscale ? `<button class="x" data-a="close" title="Close"><svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS.close}</svg></button>` : "";
+  const html = x + (suView === "tv" ? setupTv() : setupAway());
+  if (html === suHtml) return;   // (keeps what is being typed, and the focus)
+  const typed = $("suaddr") && $("suaddr").value, focused = document.activeElement === $("suaddr");
+  suHtml = html;
+  document.querySelector("#setup .card").innerHTML = html;
+  if (typed && $("suaddr")) $("suaddr").value = typed;
+  if (focused && $("suaddr")) $("suaddr").focus();
+}
+let suWait = false;   // a TV was chosen here: the setup is done once the server has connected to it
+function openSetup(view) {
+  if (suView === view) return;
+  closeSettings();
+  suView = view; suDone = suWait = false; suHtml = "";
+  if (view === "tv") suOn = !!(su && su.home);   // (it was on before: go straight to finding it)
+  $("setup").classList.add("on");
+  clearInterval(suTimer);
+  if (view === "away") { send({t:"setup", a:"look"}); suTimer = setInterval(() => { if (!document.hidden) send({t:"setup", a:"look"}); }, 3000); }
+  if (view === "tv" && suOn && su.adb) send({t:"setup", a:"find"});
+  showSetup();
+}
+function closeSetup() {
+  if (su && ["find", "use"].includes(su.busy)) send({t:"setup", a:"stop"});
+  suView = ""; clearInterval(suTimer);
+  $("setup").classList.remove("on"); cv.focus();
+}
+let suAddr = "";
+function suUse(addr) { if (!addr.trim()) return; suAddr = addr; suWait = suView === "tv"; send({t:"setup", a:"use", addr}); }
+$("setup").addEventListener("click", e => {
+  const b = e.target.closest("button[data-a]"); if (!b) return;
+  const a = b.dataset.a;
+  if (a === "close") closeSetup();
+  else if (a === "away") openSetup("away");
+  else if (a === "on") { suOn = true; send({t:"setup", a:"find"}); showSetup(); }
+  else if (a === "use") suUse(b.dataset.addr);
+  else if (a === "typed") suUse($("suaddr").value);
+  else if (a === "again") suUse(suAddr);   // (Cancel was chosen on the TV, or the question went away)
+  else send({t:"setup", a});
+});
+$("setup").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "suaddr") suUse(e.target.value); });
+document.querySelectorAll("[data-setup]").forEach(b => b.onclick = () => openSetup(b.dataset.setup));
+
+let navTimer;
+function showNav(t) { const n = $("nav"); n.textContent = t; n.style.display = "block";
+  clearTimeout(navTimer); navTimer = setTimeout(() => n.style.display = "none", 3500); }
+
+setInterval(() => { showRate(); frames = 0; }, 1000);
+
+document.querySelectorAll("#quality button").forEach(b => b.onclick = () => send({t:"quality", q:b.dataset.q}));
+
+// ---- pointer on the video
+function dev(e) { const r = cv.getBoundingClientRect();
+  return { x: Math.round((e.clientX - r.left) / r.width * W), y: Math.round((e.clientY - r.top) / r.height * H) }; }
+let down = null, dragging = false, pendingMove = null, moveRaf = 0, holdTimer = 0, fgMode = "";
+// In touch apps a press held still puts the finger down after 0.25 s, so Android sees a long
+// press (menus, moving icons); a quick click stays a tap. Fire OS screens get D-pad clicks instead.
+const HOLD_MS = 250;
+// A click on a picture that can't be seen would be a blind one: a swipe ended AirPlay, and a
+// right-click is Back. So what the picture sends depends on the message over it (blind_tests has the
+// whole table: every message against every input). The remote's buttons and the keys always work.
+// how: "click", "back" (right or middle button) or "swipe" (a drag, two fingers).
+function blindPicture(how) {
+  const c = coverNow();
+  const why = /airplay/i.test(fgPkg) ? "airplay" : fgPkg === "com.amazon.tv.inputpreference.service" ? "hdmi"
+    : blackFor > 0 && cov.blank && cov.blank.why || "";
+  let say = "";
+  if (c && c.hide) say = c.title ? c.title.replace(/\.+$/, "") + ": the picture takes no clicks now"
+    : "The picture is on its way: it takes no clicks yet";
+  else if (why === "airplay" || why === "hdmi") {   // (a swipe never, also before the picture has turned black)
+    if (how === "swipe" || pictureBlack())
+      say = `Clicks and swipes on the picture are off during ${why === "hdmi" ? "HDMI" : "AirPlay"}. Use the remote's buttons.`; }
+  else if (why && how !== "click")   // protected video: a click may pause it or show its controls
+    say = "Only clicks work while the video can't be shown here. For the rest, use the remote's buttons.";
+  if (say) showNav(say);
+  return !!say;
+}
+cv.addEventListener("pointerdown", e => {
+  if (e.button <= 2 && blindPicture(e.button ? "back" : "click")) { cv.focus(); return; }
+  if (e.button === 2) { send({t:"key", c:4}); return; }
+  if (e.button === 1) { send({t:"key", c:3}); return; }
+  if (e.button !== 0) return;
+  cv.focus(); cv.setPointerCapture(e.pointerId);
+  down = { e, p: dev(e) }; dragging = false;
+  clearTimeout(holdTimer);
+  if (fgMode === "touch") holdTimer = setTimeout(() => {
+    if (down && !dragging) { dragging = true; send({t:"touch", a:0, ...down.p}); } }, HOLD_MS);
+});
+cv.addEventListener("pointermove", e => {
+  if (!down) return;
+  if (!dragging && Math.hypot(e.clientX - down.e.clientX, e.clientY - down.e.clientY) > 8) {
+    clearTimeout(holdTimer);
+    if (blindPicture("swipe")) { down = null; return; }
+    dragging = true; send({t:"touch", a:0, ...down.p}); }
+  if (dragging) { if (!pendingMove) moveRaf = requestAnimationFrame(() => {
+      moveRaf = 0; if (pendingMove) send({t:"touch", a:2, ...pendingMove}); pendingMove = null; });
+    pendingMove = dev(e); }
+});
+function endPointer(e, cancelled) {
+  if (!down) return;
+  clearTimeout(holdTimer);
+  cancelAnimationFrame(moveRaf); moveRaf = 0; pendingMove = null;   // nothing may follow the "up"
+  if (dragging) send({t:"touch", a:1, ...dev(e)}); else if (!cancelled) send({t:"click", ...down.p});
+  down = null; dragging = false;
+}
+cv.addEventListener("pointerup", e => endPointer(e, false));
+cv.addEventListener("pointercancel", e => endPointer(e, true));
+cv.addEventListener("contextmenu", e => e.preventDefault());
+let wheelAcc = null;
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  if (blindPicture("swipe")) return;
+  const k = e.deltaMode === 1 ? 40 : 1;
+  // k turns page pixels into TV pixels, so a two-finger drag moves the TV's finger as far as yours
+  if (!wheelAcc) { wheelAcc = { ...dev(e), dx: 0, dy: 0, k: W / cv.getBoundingClientRect().width };
+    requestAnimationFrame(() => { send({t:"wheel", ...wheelAcc}); wheelAcc = null; }); }
+  wheelAcc.dx += e.deltaX * k; wheelAcc.dy += e.deltaY * k;
+}, { passive: false });
+
+// ---- keyboard
+const KEYS = { ArrowUp:19, ArrowDown:20, ArrowLeft:21, ArrowRight:22, Enter:23, Escape:4, Backspace:67, Tab:61 };
+document.addEventListener("keydown", e => {
+  if (suView) { if (e.key === "Escape" && su && (su.home || su.tailscale)) { e.preventDefault(); closeSetup(); } return; }   // nothing goes to the TV
+  if (e.key === "Escape" && document.body.classList.contains("picfs")) { e.preventDefault(); pictureOnly(false); return; }
+  if (e.key === "Escape" && $("soundmenu").classList.contains("open")) { e.preventDefault(); closeSoundMenu(); return; }
+  if ($("settings").classList.contains("open") && e.key === "Escape") { e.preventDefault(); closeSettings(); return; }
+  if ($("more").classList.contains("open")) {
+    if (e.key === "Escape" && $("appmenu").classList.contains("open")) { e.preventDefault(); closeAppMenu(); return; }
+    if (e.key === "Escape") { e.preventDefault(); closeMore(); return; }
+    if (e.target.matches("input, textarea, select")) return;
+  }
+  if (e.metaKey || e.altKey) return;
+  let code = null;
+  if (e.ctrlKey) {    // (by the key's place where the layout isn't Latin)
+    code = { h:3, m:82 }[e.key.toLowerCase()] || (e.key > "\x7f" && { KeyH:3, KeyM:82 }[e.code]) || null; if (!code) return; }
+  else if (e.key === "Enter" && e.shiftKey) code = 66;
+  else if (e.key === "Enter") { e.preventDefault(); send({t:"enter"}); return; }   // OK, or the keyboard's Next
+  else code = KEYS[e.key] || null;
+  if (code) { e.preventDefault(); send({t:"key", c:code}); return; }
+  if (e.key.length === 1 && !e.ctrlKey) { e.preventDefault(); send({t:"text", s:e.key}); }
+});
+
+// ⌘V with no box of this page in use: type the Mac's clipboard on the TV (one line, as its boxes are)
+document.addEventListener("paste", e => {
+  if (suView || e.target.matches && e.target.matches("input, textarea")) return;
+  e.preventDefault();
+  const s = e.clipboardData.getData("text/plain").replace(/[\r\n]+$/, "").replace(/[\r\n\t]+/g, " ");
+  if (!s) showNav("There is no text to paste");
+  else if (s.length > 5000) showNav("Too long to paste on the TV (5,000 characters at most)");
+  else send({t:"text", s});
+});
+
+// ---- remote icons (drawn here so the markup stays readable)
+const ICONS = {
+  mute: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
+  power: '<path d="M12 3.5v8"/><path d="M6.6 7a7.5 7.5 0 1 0 10.8 0"/>',
+  input: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M8 12h7.5M12.5 9l3 3-3 3"/>',
+  menu: '<path d="M5 7h14M5 12h14M5 17h14"/>',
+  up: '<path d="M6.5 14.5l5.5-5.5 5.5 5.5"/>', down: '<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>',
+  left: '<path d="M14.5 6.5L9 12l5.5 5.5"/>', right: '<path d="M9.5 6.5L15 12l-5.5 5.5"/>',
+  back: '<path d="M9 14.5L4.5 10 9 5.5"/><path d="M4.5 10H15a4.5 4.5 0 0 1 0 9h-3"/>',
+  home: '<path d="M4 11.5L12 4.5l8 7"/><path d="M6.5 10v9.5h11V10"/>',
+  mic: '<rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  tv: '<rect x="3.5" y="8" width="17" height="12" rx="2"/><path d="M8.5 3.5L12 7l3.5-3.5"/>',
+  plus: '<path d="M12 6v12M6 12h12"/>', minus: '<path d="M6 12h12"/>',
+  rew: '<path class="f" d="M11 6.5L3.5 12l7.5 5.5zM20.5 6.5L13 12l7.5 5.5z"/>',
+  ff: '<path class="f" d="M13 6.5l7.5 5.5-7.5 5.5zM3.5 6.5L11 12l-7.5 5.5z"/>',
+  pp: '<path class="f" d="M4 6.5l7 5.5-7 5.5z"/><path d="M15 7v10M19 7v10"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  speaker: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+  camera: '<path d="M3.5 8.5h3.5l1.6-2.5h6.8l1.6 2.5h3.5v10.5h-17z"/><circle cx="12" cy="13.5" r="3.3"/>',
+  grid: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/>',
+  close: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  expand: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
+  code: '<path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',
+  frame: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 16l5-5 4.5 4.5 3-3 4.5 4.5"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+};
+document.querySelectorAll("i[data-i]").forEach(el => {
+  el.outerHTML = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[el.dataset.i] || ""}</svg>`; });
+
+// Scale the remote so all of it fits the window height (never below 60%).
+// Then move it so the Sleep / More chips sit on the same line as the status bar.
+function fitRemote() {
+  const box = $("remote"), w = $("rwrap"), chips = w.querySelector(".chips");
+  let z = 1;
+  for (let pass = 0; pass < 2; pass++) {
+    const cs = getComputedStyle(box);
+    w.style.zoom = 1;
+    const avail = box.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    z = Math.max(0.6, Math.min(1, avail / w.scrollHeight));
+    w.style.zoom = z;
+    const d = $("dot").getBoundingClientRect(), c = chips.getBoundingClientRect();
+    const shift = (d.top + d.height / 2) - (c.top + c.height / 2);
+    if (Math.abs(shift) < 0.5) break;
+    box.style.paddingTop = Math.max(4, parseFloat(cs.paddingTop) + shift) + "px";
+  }
+  box.style.overflowY = z <= 0.6 ? "auto" : "hidden";
+}
+new ResizeObserver(fitRemote).observe($("remote"));
+
+// ---- remote buttons (hold to repeat where marked)
+// A held key repeats until it is released. Every way a hold can end stops it (release,
+// leaving the button, a cancelled pointer, switching windows or tabs), so a missed
+// "pointerup" can never leave the volume climbing.
+const stopRepeats = new Set();
+const stopAllRepeats = () => stopRepeats.forEach(f => f());
+document.querySelectorAll("#remote [data-k], #remote [data-app], #remote [data-act]").forEach(b => {
+  let t1, t2;
+  const fire = () => b.dataset.app ? send({t:"app", a:b.dataset.app})
+                   : b.dataset.act ? send({t:b.dataset.act}) : send({t:"key", c:+b.dataset.k});
+  const stop = () => { clearTimeout(t1); clearInterval(t2); t1 = t2 = undefined; };
+  stopRepeats.add(stop);
+  b.addEventListener("pointerdown", e => { if (b.disabled) return; e.preventDefault(); stop(); fire();
+    if (b.hasAttribute("data-rep")) t1 = setTimeout(() => t2 = setInterval(fire, 110), 420); });
+  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => b.addEventListener(ev, stop));
+});
+window.addEventListener("blur", stopAllRepeats);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopAllRepeats();
+  send({t:"visible", on: !document.hidden});   // hidden for a while: the server lets the TV rest
+});
+
+// ---- screenshot: the server asks the TV for a full-resolution PNG; the app saves it
+$("shot").onclick = async () => {
+  if ($("shot").disabled) return;
+  const c = coverNow();
+  if (cov.away || cov.asleep || c && c.what) {   // it would be black (the paused screensaver isn't)
+    showNav("No screenshot: " + (c.what ? c.what + " only shows on the TV" : c.title.replace(/^The/, "the"))); return; }
+  $("shot").disabled = true; showNav("Taking a screenshot...");
+  try {
+    const r = await fetch(`/shot?t=${encodeURIComponent(TOKEN)}`);
+    if (!r.ok) throw new Error(await r.text());
+    const name = ((r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/) || [])[1] || "Fire TV.png";
+    const url = URL.createObjectURL(await r.blob()), a = document.createElement("a");
+    a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    showNav("Screenshot saved to Downloads");
+  } catch (e) { showNav("Screenshot failed: " + (e.message || e)); }
+  $("shot").disabled = false;
+};
+
+// ---- app name in the bar: a click switches between the name and the raw package name
+// Frames per second measured with dev/measure while Home scrolls (specifications.md, section 9)
+const QNOTE = {sharp: "Sharpest, about 5 fps", balanced: "Balanced, about 12 fps", smooth: "Smoothest, about 18 fps"};
+const QNOTE_FAST = {sharp: "Sharpest, about 17 fps", balanced: "Balanced, about 35 fps", smooth: "Smoothest, about 45 fps"};   // with x264
+let fgLabel = "-", fgRaw = "-", fgShowRaw = false;
+function showFg() { $("fg").textContent = fgShowRaw ? fgRaw : fgLabel;
+  $("fg").title = fgShowRaw ? "Click to show the app name" : "Click to show the package name"; }
+$("fg").onclick = () => { fgShowRaw = !fgShowRaw; showFg(); };
+
+// ---- settings popover under the sliders button
+function closeSettings() { $("settings").classList.remove("open"); $("setbtn").classList.remove("on"); }
+$("setbtn").onclick = () => { const open = !$("settings").classList.contains("open");
+  $("settings").classList.toggle("open", open); $("setbtn").classList.toggle("on", open); };
+// A click outside closes it; a click on the TV picture that closes it is not sent to the TV.
+document.addEventListener("pointerdown", e => {
+  if (!$("settings").classList.contains("open") || $("setwrap").contains(e.target)) return;
+  closeSettings(); if (e.target === cv) e.stopPropagation();
+}, true);
+
+// ---- one Sleep / Wake chip: shows what a click will do
+function showSleep(asleep) {
+  cov.asleep = asleep;
+  const b = $("sleepbtn");
+  b.dataset.k = asleep ? 224 : 223;
+  b.querySelector("span").textContent = asleep ? "Wake" : "Sleep";
+  b.querySelector("svg").innerHTML = ICONS[asleep ? "sun" : "moon"];
+  b.title = asleep ? "Wake the TV" : "Put the TV to sleep";
+  showWaking(false);
+}
+// Waking takes a few seconds: say so, and offer Wake again if the TV hasn't woken by then.
+let wakeTimer = 0;
+function showWaking(on) {
+  clearTimeout(wakeTimer);
+  cov.waking = on; showCover();
+  if (on) wakeTimer = setTimeout(() => showWaking(false), 8000);
+}
+$("sleepbtn").addEventListener("pointerdown", () => { if ($("sleepbtn").dataset.k === "224") showWaking(true); });
+
+// ---- "More" panel over the remote: every app, inputs, TV status and actions
+let allApps = null, fgPkg = "", fgPart = false, pane = "apps", healthTimer = 0, rebootTimer = 0;
+function openMore() { $("more").classList.add("open"); showPane(pane); }
+function closeMore() { closeAppMenu(); $("more").classList.remove("open"); document.body.classList.remove("widepanel");
+  clearInterval(healthTimer); disarmReboot(); cv.focus(); }
+function showPane(p) {
+  pane = p; clearInterval(healthTimer); disarmReboot();
+  document.querySelectorAll("#mtabs button").forEach(b => b.classList.toggle("on", b.dataset.p === p));
+  document.querySelectorAll("#more .pane").forEach(el => el.classList.toggle("on", el.id === "p-" + p));
+  document.body.classList.toggle("widepanel", p === "script" || p === "tv");
+  if (p === "apps") { send({t:"allapps"}); send({t:"inputs"}); $("appq").focus(); }
+  else if (p === "script") { send({t:"scripts"}); $("scr").focus(); }
+  else { send({t:"health"}); send({t:"info"}); send({t:"raw"}); healthTimer = setInterval(() => { if (!document.hidden) send({t:"health"}); }, 5000); updateCloseLabel(); }
+}
+$("morebtn").onclick = () => $("more").classList.contains("open") ? closeMore() : openMore();
+$("mclose").onclick = closeMore;
+document.querySelectorAll("#mtabs button").forEach(b => b.onclick = () => showPane(b.dataset.p));
+
+function renderApps() {
+  if (!allApps) return;
+  const q = $("appq").value.trim().toLowerCase(), shown = allApps.filter(a => !q || a.l.toLowerCase().includes(q));
+  let sys = 0;
+  renderRecent();
+  document.querySelectorAll(".sysitem").forEach(b => {
+    b.hidden = !!q && !(b.textContent + " " + b.title).toLowerCase().includes(q); sys += !b.hidden; });
+  $("syslist").classList.toggle("none", !sys);
+  // While searching, the inputs (not searched) step aside and the headings show only what matched.
+  $("h-inputs").hidden = $("sources").hidden = !!q;
+  $("h-system").hidden = !sys;
+  $("h-apps").hidden = !shown.length;
+  if (!shown.length) { $("applist").innerHTML = sys ? "" : '<div class="note">No app matches</div>'; return; }
+  $("applist").replaceChildren(...shown.map(appTile));
+}
+// The last three apps that were in front, however they were opened (while this window was open).
+let recent = [];
+try { recent = JSON.parse(localStorage.getItem("ftvRecent")) || []; } catch (e) {}
+function noteRecent(p) {
+  if (!allApps || !allApps.some(a => a.p === p) || recent[0] === p) return;
+  recent = [p, ...recent.filter(x => x !== p)].slice(0, 6);   // a few spare, should one be uninstalled
+  localStorage.setItem("ftvRecent", JSON.stringify(recent)); renderRecent(); }
+function renderRecent() {
+  const list = recent.map(p => (allApps || []).find(a => a.p === p)).filter(Boolean).slice(0, 3);
+  $("h-recent").hidden = $("recentlist").hidden = !list.length || !!$("appq").value.trim();
+  $("recentlist").replaceChildren(...list.map(appTile)); }
+function appTile(a) {
+    const b = document.createElement("button"), name = document.createElement("span");
+    let pic;
+    if (a.i) { pic = document.createElement("img"); pic.src = "data:image/png;base64," + a.i; pic.alt = ""; }
+    else { pic = document.createElement("div"); pic.className = "ph"; pic.textContent = a.l.slice(0, 1); }
+    b.className = "appitem"; b.title = a.u ? a.l + " \u00b7 right-click to uninstall" : a.l;
+    name.textContent = a.l; b.append(pic, name);
+    b.onclick = () => { send({t:"launch", p:a.p}); closeMore(); };
+    b.oncontextmenu = e => { e.preventDefault(); appMenu(a, e); };
+    return b; }
+$("appq").addEventListener("input", renderApps);
+
+// Right-click on an app: confirm uninstalling it. Only apps the user installed (a.u) can go.
+function appMenu(a, e) {
+  $("appmsg").textContent = a.k ? `${a.l} is protected: ${a.k}, so it can't be uninstalled here.`
+    : !a.u ? `${a.l} is built into the TV and can't be uninstalled.`
+    : `Uninstall ${a.l}? Its data on the TV is deleted too.`;
+  $("appdo").style.display = a.u ? "" : "none";
+  $("appno").textContent = a.u ? "Cancel" : "OK";
+  $("appdo").onclick = () => { send({t:"uninstall", p:a.p}); closeAppMenu(); };
+  const m = $("appmenu"); m.classList.add("open");
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(e.clientX, innerWidth - w - 8)) + "px";
+  m.style.top = Math.max(8, Math.min(e.clientY, innerHeight - h - 8)) + "px";
+  $("appno").focus();   // Enter cancels: removing takes a deliberate click
+}
+function closeAppMenu() { $("appmenu").classList.remove("open"); }
+$("appno").onclick = closeAppMenu;
+document.addEventListener("pointerdown", e => { if (!$("appmenu").contains(e.target)) closeAppMenu(); }, true);
+$("appq").addEventListener("keydown", e => {   // Enter opens the first match
+  if (e.key === "Enter") {
+    const b = $("applist").querySelector(".appitem") || $("syslist").querySelector(".sysitem:not([hidden])");
+    if (b) b.click(); } });
+document.querySelectorAll(".sysitem").forEach(b => {
+  b.onclick = () => { const a = b.dataset.sys; send(a === "search" ? {t:"search"} : {t:"system", a}); closeMore(); };
+  b.oncontextmenu = e => e.preventDefault(); });
+
+function showInputs(m) {   // HDMI inputs as chips next to Live TV: only those with something plugged in
+  if (m.err) return;
+  const on = m.list.filter(i => i.plugged);
+  if (!on.length) { const n = document.createElement("span"); n.className = "none";
+    n.textContent = "Nothing plugged into HDMI"; $("inlist").replaceChildren(n); return; }
+  $("inlist").replaceChildren(...on.map(i => {
+    const b = document.createElement("button");
+    b.className = "srcbtn"; b.textContent = i.name; b.title = "Switch to " + i.name;
+    b.onclick = () => { send({t:"input", id:i.id}); closeMore(); };
+    return b; }));
+}
+$("livetv").onclick = () => { send({t:"key", c:170}); closeMore(); };
+
+function size(n) { return n >= 1e9 ? (n / 1e9).toFixed(n >= 1e10 ? 0 : 1) + " GB" : Math.round(n / 1e6) + " MB"; }
+function ago(s) { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), mi = Math.floor(s % 3600 / 60);
+  return (d ? `${d} day${d > 1 ? "s" : ""} ${h} h` : h ? `${h} h ${mi} min` : `${mi} min`) + " ago"; }
+// Names and numbers that identify this TV or home stay covered until clicked, so that a
+// screenshot of the panel doesn't give them away.
+const PRIVATE = new Set(["Name", "Serial number", "Network name", "Wi-Fi", "Address", "Tailscale address",
+  "IPv6", "Hardware address", "Paired"]), uncovered = new Set();
+function cover(b, k, v) {
+  const draw = () => { const on = uncovered.has(k); b.textContent = on ? v : "\u2022".repeat(8);
+    b.title = on ? "Click to hide" : "Click to show"; };
+  b.className = "more"; b.onclick = () => { uncovered.has(k) ? uncovered.delete(k) : uncovered.add(k); draw(); }; draw(); }
+function showHealth(m) {
+  if (m.err) { $("stats").innerHTML = '<div class="note">The TV did not answer</div>'; return; }
+  const rows = [];
+  if (m.wifi) {
+    const r = m.wifi.rssi, q = r >= -55 ? "Excellent" : r >= -67 ? "Good" : r >= -75 ? "Fair" : "Weak";
+    rows.push(["Wi-Fi signal", `${q} (${r} dBm)`],
+              ["Network name", m.wifi.ssid || "-"],
+              ["Connection", [m.wifi.ghz && m.wifi.ghz + " GHz", m.wifi.mbps && m.wifi.mbps + " Mbps"].filter(Boolean).join(" \u00b7 ")]);
+  } else rows.push(["Wi-Fi signal", "Not connected"]);
+  if (m.storage) rows.push(["Storage", `${size(m.storage.free)} free of ${size(m.storage.total)}`, m.storage, .1]);
+  if (m.memory) rows.push(["Memory", `${size(m.memory.free)} free of ${size(m.memory.total)}`, m.memory, .12]);
+  if (m.uptime != null) rows.push(["Restarted", ago(m.uptime)]);
+  if (m.route) rows.push(["Reached via", m.route.charAt(0).toUpperCase() + m.route.slice(1)]);
+  $("stats").replaceChildren(...rows.map(([k, v, use, low]) => {
+    const d = statRow(k, v);
+    if (use && use.total) {   // a bar of what is used, amber once less than `low` of it is free
+      const bar = document.createElement("i"), fill = document.createElement("b");
+      bar.className = "use" + (use.free / use.total < low ? " low" : "");
+      fill.style.width = Math.round(100 * (1 - use.free / use.total)) + "%"; bar.append(fill); d.append(bar); }
+    return d; }));
+}
+
+// ---- Info tab: what the TV reports about itself, and a search over every property and setting
+let infoRaw = [];
+function statRow(k, v, full) {   // full: a longer form of v, shown by a click (and back)
+  const d = document.createElement("div"), a = document.createElement("span"), b = document.createElement("span");
+  d.className = "stat"; a.textContent = k; b.textContent = v; d.append(a, b);
+  if (PRIVATE.has(k)) cover(b, k, v);
+  else if (full && full !== v) { b.className = "more"; b.title = "Click to show it in full";
+    b.onclick = () => { const long = b.textContent === v; b.textContent = long ? full : v;
+      b.title = long ? "Click to shorten" : "Click to show it in full"; }; }
+  return d; }
+let infoAsked = 0;   // when Update was clicked (s): the button waits for details at least that new
+function showInfo(m) {
+  if (m.err || (m.saved || 0) >= infoAsked - 1) { $("infoupd").disabled = false; $("infoupd").textContent = "Update"; }
+  if (m.err) { if (infoRaw.length) showNav(m.err); else $("infobox").innerHTML = '<div class="note">The TV did not answer</div>'; return; }
+  // The model, software and hardware details are saved and read again only by Update.
+  if (m.saved) { const d = new Date(m.saved * 1000);
+    $("infosaved").textContent = "Read " + d.toLocaleDateString([], {month:"short", day:"numeric"}) + ", " +
+      d.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"});
+    $("infohead").classList.add("on"); }
+  // Each section is one line with a summary; a click opens it, and it stays open next time.
+  $("infobox").replaceChildren(...m.sections.map(s => {
+    const d = document.createElement("details"), h = document.createElement("summary"), t = document.createElement("span"), u = document.createElement("small");
+    d.className = "isec"; d.open = openSecs.has(s.title); t.textContent = s.title; u.textContent = s.sum || ""; h.append(t, u);
+    d.ontoggle = () => { d.open ? openSecs.add(s.title) : openSecs.delete(s.title); localStorage.setItem("ftvOpenSecs", JSON.stringify([...openSecs])); };
+    d.append(h, ...s.rows.map(([k, v, full]) => k === "Language" ? statRow(k, languageName(v), v) : statRow(k, v, full))); return d; }));
+  privateValues = m.sections.flatMap(x => x.rows).filter(([k, v]) => PRIVATE.has(k) && v.length > 3).map(r => r[1]);
+  if (!liveRaw) setRaw(m.raw);   // a live reading is newer than the saved details
+  else { markPrivate(); noteChanges(); }
+}
+let openSecs = new Set(), privateValues = [], liveRaw = false;
+try { openSecs = new Set(JSON.parse(localStorage.getItem("ftvOpenSecs")) || []); } catch (e) {}
+function languageName(tag) { try { return new Intl.DisplayNames(["en"], {type:"language", languageDisplay:"standard"}).of(tag); } catch (e) { return tag; } }
+// Also covered: the same names and numbers as in the rows above, stored under another setting.
+function markPrivate() { for (const x of infoRaw) if (privateValues.some(id => x.v.includes(id))) x.secret = true; }
+function setRaw(raw) {
+  infoRaw = raw.map(([src, k, v]) => {
+    const name = propName(k), words = (name + " " + k.replace(/[._]/g, " ")).toLowerCase();
+    return {k, v, name, src, words, find: words + " " + k.toLowerCase() + " " + v.toLowerCase(),
+            inner: PROP_INNER.test(k), secret: v.length > 5 && ((PROP_SECRET.test(k) && !/^(true|false)$/.test(v)) || PROP_SECRET_VALUE.test(v))}; });
+  // Shown first: settings, then what the TV can do, then the system's own workings.
+  const rank = x => x.inner ? 2 : x.src === "property" ? 1 : 0;
+  infoRaw.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  markPrivate();
+  $("propq").placeholder = `Search all ${raw.length.toLocaleString()} settings`;
+  if (topic !== "Changed") renderProps(true);
+}
+// ---- All settings: every property and setting of the TV, by topic or search
+const TOPICS = {
+  Picture: /\b(hdr|hdr10|dolby|vision|picture|display|panel|backlight|brightness|gamma|resolution|refresh|vrr|allm|memc|dimming|contrast|saturation|sharpness|colou?r)\b/,
+  Sound: /\b(audio|sound|volume|speakers?|dts|atmos|arc|earc|mute|soundbar)\b/,
+  HDMI: /\b(hdmi|hdmi\d|cec|edid|arc|earc|allm)\b/,
+  Network: /\b(wi-?fi|wlan|dns|dhcp|ethernet|network|airplane|hotspot|captive)\b/,
+  Bluetooth: /\b(bluetooth|bt|ble)\b/,
+  Power: /\b(power|sleep|standby|wake|wakeup|screensaver|suspend|led|timeout)\b/,
+  Accessibility: /\b(accessibility|captions?|captioning|talkback|magnification|font|inversion|daltonizer)\b/,
+  Developer: /\b(adb|debug|developer|development|usb|oem unlock|mock)\b/};
+// The system's own workings: left out of the topics, last in a search
+const PROP_INNER = /^(dev\.mnt|cache_key|init\.svc|debug\.|log\.|pm\.dexopt|dalvik|ro\.crypto|ro\.vendor\.arm|ro\.lmk|partition|persist\.logd|vold|selinux|bluetooth\.profile)/;
+const PROP_SECRET = /serial|ssid|mac_?addr|(^|[._])mac($|[._])|bssid|android_id|device_name|bluetooth_(name|address)|bdaddr|ecid|dsn|token|secret|passw|account|email|user_?name|uuid|[._]aid$|advertising_id|imei|lat(itude)?$|lon(gitude)?$/i;
+const PROP_SECRET_VALUE = /([0-9a-f]{2}:){5}[0-9a-f]{2}|\b(192\.168|10\.\d+|100\.\d+|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+|[\w.]+@[\w-]+\.\w/i;
+const PROP_WORDS = {wifi:"Wi-Fi", bt:"Bluetooth", hdmi:"HDMI", hdr:"HDR", cec:"CEC", arc:"ARC", earc:"eARC", dts:"DTS", usb:"USB",
+  dns:"DNS", tv:"TV", ota:"OTA", tcl:"TCL", led:"LED", vrr:"VRR", allm:"ALLM", adb:"ADB", ui:"UI", id:"ID", memc:"MEMC", ai:"AI",
+  edid:"EDID", ble:"BLE", ip:"IP", os:"OS", pq:"PQ", sdk:"SDK", cpu:"CPU", gpu:"GPU"};
+function propName(k) {   // ro.feature.audio_arc -> Audio ARC (the real name is shown under it)
+  const w = k.replace(/^(ro\.feature\.|persist\.(sys\.|odm\.|vendor\.)?(tcl\.)?(feature\.)?|ro\.|sys\.|vendor\.|tcl_(app_(settings_)?|sys_)?)/, "").replace(/^com\.amazon\.(tv\.)?/, "")
+    .replace(/eARC/g, "earc").replace(/([a-z\d])([A-Z])/g, "$1 $2").split(/[._\s]+/).filter(Boolean)
+    .map(x => PROP_WORDS[x.toLowerCase()] || (/^[A-Z\d]+$/.test(x) ? x : x.toLowerCase()));
+  const t = w.join(" ") || k; return t.startsWith("eARC") ? t : t.charAt(0).toUpperCase() + t.slice(1); }
+function propValue(x) {
+  if (!x.v || x.v === "null") return "Not set";
+  if (x.v === "true" || x.v === "false") return x.v === "true" ? "Yes" : "No";
+  if (/^ro\.feature\./.test(x.k) && /^[01]$/.test(x.v)) return x.v === "1" ? "Yes" : "No";   // elsewhere 0 and 1 may be numbers
+  return x.v; }
+let topic = "";
+// Changed: each live reading is compared with the one before (kept between visits), and what
+// differs is listed, newest first (not accessibility_enabled: the remote's own screen reader
+// switches it). Kept as [hash, value]; for a covered value the hash alone.
+let known = null, changes = [];
+try { known = JSON.parse(localStorage.getItem("ftvKnown")); changes = JSON.parse(localStorage.getItem("ftvChanges")) || []; } catch (e) {}
+const propId = x => (x.src === "property" ? "" : x.src.slice(9) + "/") + x.k;
+function hash(s) { let h = 5381; for (const c of s) h = (h * 33 ^ c.charCodeAt(0)) >>> 0; return "#" + h.toString(36); }
+function noteChanges() {
+  const now = {}, at = Date.now(), found = [], first = !known;
+  for (const x of infoRaw) if (!x.inner && x.k !== "accessibility_enabled") now[propId(x)] = x.secret ? [hash(x.v)] : [hash(x.v), x.v];
+  if (!first) for (const id of new Set([...Object.keys(known), ...Object.keys(now)]))
+    if ((known[id] || [])[0] !== (now[id] || [])[0]) found.push({id, at, from: (known[id] || ["", ""])[1], to: (now[id] || ["", ""])[1]});
+  if (first || found.length) {
+    known = now; changes = [...found, ...changes.filter(c => !found.some(f => f.id === c.id))].slice(0, 200);
+    localStorage.setItem("ftvKnown", JSON.stringify(known)); localStorage.setItem("ftvChanges", JSON.stringify(changes)); }
+  if (found.length || first) renderProps(true);
+}
+setInterval(() => { if (topic === "Changed" && pane === "tv" && $("more").classList.contains("open") && !document.hidden) send({t:"raw"}); }, 2000);
+function changeTime(at) { const d = new Date(at), t = d.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"});
+  return d.toDateString() === new Date().toDateString() ? "Today, " + t : d.toLocaleDateString([], {month:"short", day:"numeric"}) + ", " + t; }
+function renderChanges(words) {
+  const list = $("proplist"), head = document.createElement("div"), say = document.createElement("span"), out = [];
+  head.id = "propcount"; say.textContent = "Watching: change something on the TV and it shows up here."; head.append(say);
+  if (changes.length) { const b = document.createElement("button"); b.textContent = "Clear";
+    b.onclick = () => { changes = []; localStorage.setItem("ftvChanges", "[]"); renderProps(); }; head.append(b); }
+  let when = "";
+  for (const c of changes) {
+    const k = c.id.replace(/^(global|secure|system)\//, ""), src = c.id === k ? "property" : "settings";
+    const x = infoRaw.find(y => propId(y) === c.id) || {k, v:"", name:propName(k), src, words:k, secret:false};
+    if (!words.every(w => (x.name + " " + k).toLowerCase().includes(w))) continue;
+    const t = changeTime(c.at);
+    if (t !== when) { const h = document.createElement("div"); h.className = "sect"; h.textContent = when = t; out.push(h); }
+    const row = propRow(x, words), v = row.lastChild;
+    if (!x.secret && c.from != null && c.to != null) {
+      const was = document.createElement("s"); was.textContent = propValue({...x, v:c.from});
+      v.replaceChildren(was, " \u2192 " + propValue({...x, v:c.to})); }
+    out.push(row); }
+  list.replaceChildren(head, ...out);
+}
+$("topics").replaceChildren(...["Changed", ...Object.keys(TOPICS)].map(t => {
+  const b = document.createElement("button"); b.className = "srcbtn"; b.textContent = t;
+  if (t === "Changed") b.title = "What is different on the TV since the last time, and as you change it";
+  b.onclick = () => { topic = topic === t ? "" : t; renderProps(); if (topic === "Changed") send({t:"raw"}); }; return b; }));
+function marked(text, words) {   // text with the search words highlighted
+  const span = document.createElement("span"), low = text.toLowerCase(); let at = 0;
+  while (at < text.length) {
+    let i = -1, n = 0;
+    for (const w of words) { const j = low.indexOf(w, at); if (j >= 0 && (i < 0 || j < i || (j === i && w.length > n))) { i = j; n = w.length; } }
+    if (i < 0) break;
+    const mk = document.createElement("mark"); mk.textContent = text.slice(i, i + n);
+    span.append(text.slice(at, i), mk); at = i + n; }
+  span.append(text.slice(at)); return span; }
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); }
+  catch (e) { const a = document.createElement("textarea"); a.value = t; document.body.append(a); a.select(); document.execCommand("copy"); a.remove(); } }
+let propsShown = 100;
+function propRow(x, words) {
+  const d = document.createElement("div"), n = document.createElement("div"), v = document.createElement("div"), raw = document.createElement("small");
+  const covered = () => x.secret && x.v && x.v !== "null" && !uncovered.has(x.k);
+  const draw = () => { v.textContent = ""; const t = propValue(x);
+    v.append(covered() ? "\u2022".repeat(8) : marked(t, words)); d.title = covered() ? "Click to show" : `Click to copy\n${x.k} = ${x.v}`; };
+  d.className = "prop"; n.className = "pname"; v.className = "pval" + (propValue(x) === "Not set" ? " unset" : "");
+  raw.append(marked(x.k, words)); n.append(marked(x.name, words), raw); d.append(n, v); draw();
+  d.onclick = () => {
+    if (covered()) { uncovered.add(x.k); draw(); return; }
+    if (String(getSelection())) return;   // selecting text by hand
+    copyText(`${x.k} = ${x.v}`); showNav("Copied " + x.k); };
+  return d; }
+function renderProps(more) {
+  if (more !== true) propsShown = 100;
+  const words = $("propq").value.toLowerCase().split(/\s+/).filter(Boolean), list = $("proplist");
+  document.querySelectorAll("#topics button").forEach(b => b.classList.toggle("on", b.textContent === topic));
+  if (!words.length && !topic) { list.replaceChildren(); return; }
+  if (topic === "Changed") { renderChanges(words); return; }
+  // Every word has to be somewhere in the name or value, in any order. A covered value isn't searched.
+  const hits = infoRaw.filter(x => (!topic || (!x.inner && TOPICS[topic].test(x.words)))
+    && words.every(w => (x.secret ? x.words + " " + x.k.toLowerCase() : x.find).includes(w)));
+  const count = document.createElement("div"); count.id = "propcount";
+  count.textContent = hits.length ? `${hits.length.toLocaleString()} setting${hits.length > 1 ? "s" : ""}`
+    : topic && words.length ? `Nothing in ${topic} matches` : "Nothing matches";
+  list.replaceChildren(count, ...hits.slice(0, propsShown).map(x => propRow(x, words)));
+  if (hits.length > propsShown) { const b = document.createElement("button"); b.className = "rowbtn"; b.style.marginTop = "8px";
+    b.textContent = `Show ${Math.min(100, hits.length - propsShown)} more`;
+    b.onclick = () => { propsShown += 100; renderProps(true); }; list.append(b); }
+}
+$("propq").addEventListener("input", () => renderProps());
+$("infoupd").onclick = () => { infoAsked = Date.now() / 1000; $("infoupd").disabled = true; $("infoupd").textContent = "Updating\u2026";
+  send({t:"info", update:true}); };
+
+function updateCloseLabel() {
+  const none = !fgPkg || ["com.amazon.tv.launcher", "com.amazon.screensaver"].includes(fgPkg), a = allApps && allApps.find(x => x.p === fgPkg);
+  $("closeapp").hidden = none;
+  $("closeapp").firstChild.textContent = fgPart ? "Go Home" : "Close app";   // (parts of the TV are left, not closed)
+  $("closewhat").textContent = fgPart ? "Leaves " + fgLabel : a ? a.l : fgLabel;
+}
+$("closeapp").onclick = () => { send({t:"closeapp"}); };
+// Restart asks for a second click within 4 seconds.
+function disarmReboot() { clearTimeout(rebootTimer); const b = $("reboot");
+  b.classList.remove("armed"); b.firstChild.textContent = "Restart TV"; }
+$("reboot").onclick = () => {
+  const b = $("reboot");
+  if (!b.classList.contains("armed")) {
+    b.classList.add("armed"); b.firstChild.textContent = "Click again to restart";
+    rebootTimer = setTimeout(disarmReboot, 4000); return; }
+  disarmReboot(); send({t:"reboot"}); closeMore();
+};
+
+// ---- Script tab: write commands, run them; progress (also from the ftv command) shows below
+let scriptRunning = false;
+// Saved scripts live on the Mac (scripts/NAME.ftv). What is typed and not saved yet is kept per
+// script in drafts ("" is the new, unnamed one), so picking another script never loses anything.
+let saved = null, curScript = localStorage.getItem("ftvCurrent") || "", drafts, saving = null, scrArm = 0;
+try { drafts = JSON.parse(localStorage.getItem("ftvDrafts")); } catch (e) {}
+if (!drafts) drafts = {"": localStorage.getItem("ftvScript") || ""};
+const savedSrc = n => { const x = (saved || []).find(x => x.n === n); return x ? x.s : null; };
+const scriptText = n => n in drafts ? drafts[n] : savedSrc(n) || "";
+function keepDraft() { drafts[curScript] = $("scr").value; storeDrafts(); renderPick(); }
+function storeDrafts() {
+  if (saved) for (const n of Object.keys(drafts)) if (n && drafts[n] === savedSrc(n)) delete drafts[n];
+  localStorage.setItem("ftvDrafts", JSON.stringify(drafts)); localStorage.setItem("ftvCurrent", curScript); }
+function renderPick() {
+  const names = [...new Set([...(saved || []).map(x => x.n), ...Object.keys(drafts).filter(n => n), ...(curScript ? [curScript] : [])])]
+    .sort((a, b) => a.localeCompare(b));
+  $("scrpick").replaceChildren(...["", ...names].map(n => {
+    const o = document.createElement("option"); o.value = n;
+    o.textContent = n ? n + (n in drafts && drafts[n] !== savedSrc(n) ? " (edited)" : "") : "New script"; return o; }));
+  $("scrpick").value = curScript;
+  $("scrpick").disabled = !!rec;
+  $("scrsave").disabled = !!rec || !$("scr").value.trim() || (!!curScript && $("scr").value === savedSrc(curScript));
+  $("scrdel").hidden = !curScript; $("scrdel").disabled = !!rec;
+}
+function showScript(n) {
+  curScript = n; if ($("scr").value !== scriptText(n)) $("scr").value = scriptText(n);
+  naming(false); storeDrafts(); renderPick(); }
+function disarmScr() { clearTimeout(scrArm); for (const [id, t] of [["scrsave", "Save"], ["scrdel", "Delete"]]) {
+  $(id).classList.remove("armed"); $(id).textContent = t; } }
+function armScr(id, label) {   // the first click asks, a second within 4 seconds does it
+  if ($(id).classList.contains("armed")) { disarmScr(); return true; }
+  disarmScr(); $(id).classList.add("armed"); $(id).textContent = label; scrArm = setTimeout(disarmScr, 4000); return false; }
+function naming(on) { disarmScr(); $("scrhead").classList.toggle("naming", on); if (on) { $("scrname").value = ""; $("scrname").focus(); } }
+function saveScript() {
+  let n = curScript;
+  if (!n) {
+    if (!$("scrhead").classList.contains("naming")) { naming(true); return; }
+    n = $("scrname").value.trim().replace(/\s+/g, " ");
+    if (!n) { $("scrname").focus(); return; }
+    if ((saved || []).some(x => x.n.toLowerCase() === n.toLowerCase()) && !armScr("scrsave", "Replace?")) return;
+  }
+  saving = {from:curScript, src:$("scr").value};
+  send({t:"savescript", n, src:saving.src});
+}
+function showScripts(m) {
+  saved = m.list;
+  if (saving && m.err) { saving = null; showNav(m.err); return; }
+  if (saving && m.saved) {
+    if (drafts[saving.from] === saving.src) delete drafts[saving.from];
+    if (curScript === saving.from) curScript = m.saved;
+    if (saving.from !== m.saved) delete drafts[m.saved];
+    saving = null;
+  }
+  if (m.gone && curScript === m.gone && !(m.gone in drafts)) curScript = "";
+  if (rec) { renderPick(); return; }
+  if ($("scrhead").classList.contains("naming") && !m.saved) { storeDrafts(); renderPick(); }
+  else showScript(curScript);
+}
+$("scr").addEventListener("input", keepDraft);
+$("scrpick").onchange = () => { showScript($("scrpick").value); $("scr").focus(); };
+$("scrsave").onclick = saveScript;
+$("scrdel").onclick = () => {
+  if (!armScr("scrdel", "Delete?")) return;
+  const n = curScript; delete drafts[n]; curScript = ""; showScript(""); send({t:"delscript", n}); };
+$("scrname").addEventListener("input", disarmScr);
+$("scrname").addEventListener("keydown", e => {
+  e.stopPropagation();
+  if (e.key === "Enter") { e.preventDefault(); saveScript(); }
+  if (e.key === "Escape") { e.preventDefault(); naming(false); } });
+
+// Record: what is done with the remote is added to the end of the script in the box.
+let rec = null;
+function recUi() { document.body.classList.toggle("recording", !!rec); $("scr").readOnly = !!rec;
+  $("recbtn").textContent = rec ? "Stop recording" : "Record"; renderPick(); }
+function toggleRec() {
+  if (rec) { send({t:"record", on:false}); pane = "script"; openMore(); if (!ws || ws.readyState !== 1) recMsg({off:true}); return; }
+  if (scriptRunning) { showNav("Stop the script first"); return; }
+  if (!ws || ws.readyState !== 1) return;
+  const base = $("scr").value;
+  rec = {base: base && !base.endsWith("\n") ? base + "\n" : base, lines: []};
+  send({t:"record", on:true}); naming(false); recUi(); closeMore();
+}
+function recMsg(m) {
+  if (!rec) return;
+  if (m.off) { rec = null; recUi(); $("scr").scrollTop = $("scr").scrollHeight; return; }
+  if (m.again) rec.lines.pop();
+  rec.lines.push(m.line);
+  $("scr").value = rec.base + rec.lines.join("\n") + "\n";
+  keepDraft();
+}
+$("recbtn").onclick = toggleRec;
+$("recpill").onclick = toggleRec;
+showScript(curScript);
+function runOrStop() {
+  if (scriptRunning) { send({t:"stopscript"}); return; }
+  if (rec || !$("scr").value.trim()) return;
+  send({t:"run", src:$("scr").value});
+}
+$("scrrun").onclick = runOrStop;
+$("guidebtn").onclick = () => { $("p-script").classList.add("guide"); $("guide").scrollTop = 0; };
+$("guideback").onclick = () => { $("p-script").classList.remove("guide"); $("scr").focus(); };
+$("scr").addEventListener("keydown", e => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); runOrStop(); }
+  if (e.key !== "Escape") e.stopPropagation(); });   // Esc still closes the panel
+function scriptMsg(m) {
+  const out = $("scrout");
+  if (m.state) {
+    scriptRunning = m.state === "running";
+    $("scrrun").classList.toggle("running", scriptRunning);
+    $("scrrun").firstChild.textContent = scriptRunning ? "Stop" : "Run";
+    if (scriptRunning) out.textContent = "";
+    return;
+  }
+  const line = document.createElement("div");
+  line.textContent = m.m;
+  if (/^error/.test(m.m)) line.className = "err"; else if (m.m === "done") line.className = "ok";
+  out.append(line);
+  while (out.childNodes.length > 400) out.firstChild.remove();
+  out.scrollTop = out.scrollHeight;
+}
+
+connect();
+</script>
+</body></html>

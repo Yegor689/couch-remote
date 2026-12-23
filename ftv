@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""ftv: run Couch Remote script commands from the terminal.
+
+  ftv 'home; down 2; ok'          commands (";" or new lines between them)
+  ftv bedtime                     a script saved in the app, by its name
+  ftv my-routine.ftv              a script file
+  echo 'look' | ftv -             from standard input
+  ftv help                        the list of commands
+
+Runs through the Couch Remote server on this Mac (it is started if needed), so a
+script works with or without the remote's window open. Ctrl-C stops the script.
+Exit status: 0 done, 1 error, 2 could not reach the server, 130 stopped.
+"""
+import http.client
+import os
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+PORT = 8766
+
+
+def server_up():
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=1)
+        c.request("GET", "/")
+        c.getresponse().read()
+        return True
+    except OSError:
+        return False
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if args == ["-"]:
+        src = sys.stdin.read()
+    elif len(args) == 1 and os.path.isfile(args[0]):
+        with open(args[0], encoding="utf-8") as f:
+            src = f.read()
+    else:
+        src = " ".join(args)
+
+    if not server_up():
+        subprocess.run(["launchctl", "kickstart", f"gui/{os.getuid()}/local.couch-remote"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(30):
+            if server_up():
+                break
+            time.sleep(0.3)
+        else:
+            print("ftv: the Couch Remote server is not running", file=sys.stderr)
+            return 2
+    try:
+        with open(os.path.join(HERE, ".token"), encoding="utf-8") as f:
+            token = f.read().strip()
+    except OSError:
+        print("ftv: no .token next to firetv_remote.py", file=sys.stderr)
+        return 2
+
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=None)
+    body = src.encode("utf-8")
+    conn.request("POST", f"/run?t={token}", body=body,
+                 headers={"Content-Type": "text/plain; charset=utf-8", "Content-Length": str(len(body))})
+    r = conn.getresponse()
+    if r.status != 200:
+        print(f"ftv: {r.status} {r.read().decode(errors='replace').strip()}", file=sys.stderr)
+        return 2
+    last = ""
+    try:
+        for raw in r:
+            line = raw.decode("utf-8", "replace").rstrip("\n")
+            last = line
+            print(line, flush=True)
+    except KeyboardInterrupt:
+        conn.close()          # the server stops the script when we hang up
+        print("stopped", file=sys.stderr)
+        return 130
+    except BrokenPipeError:
+        # Whatever reads our output has gone (`ftv look | head`): stop quietly, like other
+        # Unix tools. Hanging up stops the script too, as Ctrl-C does.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        conn.close()
+        return 141
+    return 0 if last == "done" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

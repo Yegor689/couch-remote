@@ -1,0 +1,80 @@
+#!/bin/bash
+# Installs Couch Remote for this user, or updates it. No administrator password needed.
+#
+#   ./install          copies the server to ~/Library/Application Support/Couch Remote
+#   ./install --here   runs the server from this folder instead (for working on the code)
+#
+# It builds the Mac app into ~/Applications and starts the server at login (a LaunchAgent).
+# ./uninstall removes all of it again.
+set -euo pipefail
+cd "$(dirname "$0")"
+SRC="$PWD"
+LABEL=local.couch-remote
+AGENT="$HOME/Library/LaunchAgents/$LABEL.plist"
+stop() { echo; echo "$1"; exit 1; }
+
+[ "$(uname)" = Darwin ] || stop "Couch Remote needs a Mac."
+[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || stop "Couch Remote needs macOS 14 or newer."
+
+# Apple's developer tools build the app, and bring Python along.
+if ! xcrun --find swiftc >/dev/null 2>&1; then
+  xcode-select --install 2>/dev/null || true
+  stop "Apple's Command Line Tools are missing. macOS is offering to install them now: choose Install,
+wait until it's done (a few minutes), then run ./install again."
+fi
+
+# The newest Python there is. macOS's own 3.9 will do. (Its full path, because a login item has a short PATH.)
+PYTHON="" BEST=0
+for p in "$(command -v python3 || true)" /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do
+  [ -x "$p" ] || continue
+  v=$("$p" -c 'import sys; print(sys.version_info[0] * 100 + sys.version_info[1])' 2>/dev/null) || continue
+  if [ "$v" -ge 309 ] && [ "$v" -gt "$BEST" ]; then PYTHON="$p" BEST="$v"; fi
+done
+[ -n "$PYTHON" ] || stop "Python 3.9 or newer is missing. Run xcode-select --install, then ./install again."
+
+if [ "${1:-}" = --here ]; then
+  DEST="$SRC"
+else
+  DEST="$HOME/Library/Application Support/Couch Remote"
+  echo "Copying the server..."
+  mkdir -p "$DEST"
+  chmod 700 "$DEST"
+  # Only the program: your settings, scripts and token there stay as they are.
+  for f in firetv_remote.py ftv ftvr-helper.jar ftvr-x264 scrcpy-server-v5.1 LICENSE NOTICE.md; do
+    cp "$f" "$DEST/$f"
+  done
+  cp -R licenses "$DEST/"
+  (git describe --always --dirty 2>/dev/null || echo unknown) > "$DEST/.version"
+fi
+
+echo "Building the app..."
+macapp/build.sh "$DEST" "$PYTHON"
+
+echo "Starting the server..."
+mkdir -p "$(dirname "$AGENT")" "$HOME/Library/Logs"
+"$PYTHON" -I - "$AGENT" "$LABEL" "$PYTHON" "$DEST" "$HOME/Library/Logs/couch-remote.log" <<'EOF'
+import plistlib, sys
+agent, label, python, folder, log = sys.argv[1:]
+with open(agent, "wb") as f:
+    plistlib.dump({
+        "Label": label,
+        "ProgramArguments": [python, "-I", folder + "/firetv_remote.py", "--no-open"],
+        "WorkingDirectory": folder,
+        "EnvironmentVariables": {"PATH": "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"},
+        "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 10,
+        # macOS asks for access to the local network in the app's name
+        "AssociatedBundleIdentifiers": ["local.couch-remote.app"],
+        "StandardOutPath": log, "StandardErrorPath": log,
+    }, f)
+EOF
+launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+for i in 1 2 3 4 5 6 7 8 9 10; do   # (the old one may take a moment to go)
+  launchctl bootstrap "gui/$(id -u)" "$AGENT" 2>/dev/null && break
+  [ "$i" = 10 ] && stop "macOS didn't start the server. Log out and in again, then run ./install once more."
+  sleep 0.5
+done
+
+echo
+echo "Done. Couch Remote is in the Applications folder of your home folder, and opens now."
+echo "It guides you through connecting your TV."
+[ -n "${COUCH_NO_OPEN:-}" ] || open "$HOME/Applications/Couch Remote.app"

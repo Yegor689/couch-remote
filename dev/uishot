@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""A picture of part of the remote's page, with no window on screen.
+
+    dev/uishot OUT.png [--js CODE] [--until EXPR] [--el SELECTOR] [--size WxH] [--timeout S]
+
+    --js      JavaScript to run once the page has loaded, e.g. 'openMore(); showPane("apps")'
+    --until   wait until this expression is true, e.g. 'allApps' (default: at once)
+    --ready   what to wait for before --js (default: the page's connection to the server is open)
+    --el      the element to photograph, e.g. '#more' (default: the whole page)
+    --print   print this expression's value as JSON instead of taking a picture (OUT is then
+              ignored); it may be a promise, e.g. for measurements made in the page
+    --size    the page's size, like the Mac app's window (default 1250x830)
+
+Example, the Apps tab once its apps have loaded:
+    dev/uishot apps.png --js 'openMore(); showPane("apps")' --until 'allApps' --el '#more'
+
+The page connects to the server like any open page (it counts as a viewer). Built on first
+use from uishot.swift into dev/.bin/ (rebuilt when the source changes). Needs the server.
+"""
+import os
+import subprocess
+import sys
+
+DEV = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(DEV)
+SRC = os.path.join(DEV, "uishot.swift")
+BIN = os.path.join(DEV, ".bin", "uishot")
+PORT = 8766
+
+
+def build():
+    if os.path.exists(BIN) and os.path.getmtime(BIN) >= os.path.getmtime(SRC):
+        return
+    os.makedirs(os.path.dirname(BIN), exist_ok=True)
+    print("building uishot (once)...", file=sys.stderr)
+    subprocess.run(["swiftc", "-O", "-o", BIN, SRC], check=True)
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0].startswith("-"):
+        print(__doc__.strip())
+        return 2
+    build()
+    token = open(os.path.join(ROOT, ".token")).read().strip()
+    out = os.path.abspath(args[0])
+    return subprocess.run([BIN, "--url", f"http://127.0.0.1:{PORT}/?t={token}", "--out", out, *args[1:]]).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

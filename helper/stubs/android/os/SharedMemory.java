@@ -1,0 +1,1 @@
+package android.os; public class SharedMemory { public static SharedMemory create(String name, int size) throws Exception {return null;} public java.nio.ByteBuffer mapReadWrite() throws Exception {return null;} }

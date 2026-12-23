@@ -1,0 +1,21 @@
+# secrets and per-machine state
+.token
+.audio
+.quality
+.stills
+.shortdelay
+.tvinfo.json
+.apps.json
+.tv.json
+.adb/
+.downloads/
+.version
+# build and cache output
+__pycache__/
+*.pyc
+.DS_Store
+# dev tools build output
+dev/.bin/
+dev/.measurements.jsonl
+# your saved scripts
+scripts/
