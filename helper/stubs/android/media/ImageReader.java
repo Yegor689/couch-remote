@@ -1,0 +1,2 @@
+package android.media; public class ImageReader { public interface OnImageAvailableListener { void onImageAvailable(ImageReader r); }
+ public static ImageReader newInstance(int w,int h,int f,int n,long usage){return null;} public android.view.Surface getSurface(){return null;} public Image acquireLatestImage(){return null;} public void setOnImageAvailableListener(OnImageAvailableListener l, android.os.Handler h){} public void close(){} }

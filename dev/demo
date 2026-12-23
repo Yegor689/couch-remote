@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Makes docs/demo.html: the app's real page with a pretend server and a pretend TV inside.
+
+    dev/demo           writes docs/demo.html (open it in any browser; no server, no TV, no install)
+    dev/demo --check   only says whether it is up to date (tests/test_demo.py does this too)
+
+The page is taken from firetv_remote.py as it is; dev/demo.js stands in for the server. A
+Content-Security-Policy forbids the demo every connection, so nothing it does can leave the page.
+"""
+import json
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "docs", "demo.html")
+sys.path.insert(0, ROOT)
+import firetv_remote as fr  # noqa: E402
+
+CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
+       "connect-src 'none'; form-action 'none'; base-uri 'none'")
+STYLE = """
+  #demobar { position:fixed; left:14px; bottom:12px; z-index:30; display:flex; align-items:center; gap:12px; padding:6px 6px 6px 14px;
+             background:rgba(30,33,40,.94); border:1px solid #3a3f49; border-radius:18px; color:var(--muted); font-size:12.5px; }
+  #demobar b { color:var(--text); }
+  #demobar button { background:var(--accent); color:#0c1a22; border:0; border-radius:13px; padding:5px 13px; font:inherit; font-weight:600; cursor:pointer; }
+"""
+
+
+def read(*path):
+    with open(os.path.join(ROOT, *path), encoding="utf-8") as f:
+        return f.read()
+
+
+def once(s, a, b):
+    assert s.count(a) == 1, f"{a!r}: {s.count(a)} times in the page"
+    return s.replace(a, b)
+
+
+def build():
+    sample = re.search(r'SAMPLE = """(.*?)"""', read("tests", "test_info_parser.py"), re.S).group(1)   # made-up details
+    info = fr.parse_info(sample.replace("Test TV", "Pretend TV").replace("TestNet", "Example Wi-Fi"))
+    data = json.dumps(info, ensure_ascii=False).replace("<", "\\u003c")
+    page = once(fr.PAGE, '<meta charset="utf-8">', f'<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="{CSP}">')
+    page = once(page, "<title>Couch Remote</title>", "<title>Couch Remote demo</title>")
+    page = once(page, "</style></head>", STYLE + "</style></head>")
+    page = once(page, "<script>\n", f"<script>\nconst DEMO_INFO = {data};\n{read('dev', 'demo.js')}</script>\n<script>\n")
+    return "<!-- Made by dev/demo from firetv_remote.py and dev/demo.js: change those, not this file. -->\n" + page
+
+
+def main():
+    html = build()
+    if "--check" in sys.argv[1:]:
+        same = os.path.exists(OUT) and read("docs", "demo.html") == html
+        print("docs/demo.html is up to date" if same else "docs/demo.html is old: run dev/demo")
+        return 0 if same else 1
+    with open(OUT, "w", encoding="utf-8") as f:
+        f.write(html)
+    print(f"{OUT}  {len(html) // 1000} KB")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

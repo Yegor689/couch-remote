@@ -1,0 +1,1 @@
+package android.net; public class LocalSocket { public java.io.InputStream getInputStream() throws java.io.IOException {return null;} public java.io.OutputStream getOutputStream() throws java.io.IOException {return null;} public void setFileDescriptorsForSend(java.io.FileDescriptor[] fds) {} }

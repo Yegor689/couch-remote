@@ -1,0 +1,46 @@
+#!/bin/bash
+# Removes Couch Remote from this Mac, and its files from the TV if that can be reached.
+# Tailscale and ADB debugging stay as they are; how to undo those is said at the end.
+set -uo pipefail
+LABEL=local.couch-remote
+AGENT="$HOME/Library/LaunchAgents/$LABEL.plist"
+DEST="$HOME/Library/Application Support/Couch Remote"
+APP="$HOME/Applications/Couch Remote.app"
+
+echo "This removes the Couch Remote app, its server, settings, saved scripts and logs."
+read -r -p "Go on? [y/N] " answer
+case "$answer" in y|Y|yes) ;; *) echo "Nothing was removed."; exit 0 ;; esac
+
+launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null
+osascript -e 'if application id "local.couch-remote.app" is running then tell application id "local.couch-remote.app" to quit' >/dev/null 2>&1
+
+# The programs on the TV: only files, nothing is installed there.
+if [ -f "$DEST/.tv.json" ]; then
+  /usr/bin/python3 -I - "$DEST" <<'EOF'
+import json, os, shutil, subprocess, sys
+dest = sys.argv[1]
+adb = next((p for p in (shutil.which("adb"), "/opt/homebrew/bin/adb", "/usr/local/bin/adb",
+                        os.path.expanduser("~/Library/Android/sdk/platform-tools/adb"),
+                        dest + "/.adb/platform-tools/adb") if p and os.access(p, os.X_OK)), None)
+ours = "/data/local/tmp/firetv-remote-server.jar /data/local/tmp/ftvr-helper.jar /data/local/tmp/ftvr-x264 /sdcard/firetv-remote-ui.xml"
+done = False
+try:
+    addrs = [a for a in json.load(open(dest + "/.tv.json")).values() if a]
+    for a in addrs if adb else []:
+        subprocess.run([adb, "connect", a], capture_output=True, timeout=10)
+        if subprocess.run([adb, "-s", a, "shell", "rm -f " + ours], capture_output=True, timeout=10).returncode == 0:
+            done = True
+            break
+except (OSError, ValueError, subprocess.TimeoutExpired):
+    pass
+if adb and adb.startswith(dest):   # the setup's own adb: don't leave it running
+    subprocess.run([adb, "kill-server"], capture_output=True)
+print("Removed its files from the TV." if done else "The TV wasn't reachable: four small files stay in its temporary folder.")
+EOF
+fi
+
+rm -f "$AGENT"
+rm -rf "$DEST" "$APP"
+rm -f "$HOME/Library/Logs/couch-remote.log" "$HOME/Library/Logs/couch-remote-events.jsonl" "$HOME/Library/Logs/couch-remote-events.jsonl.1"
+echo "Couch Remote is gone from this Mac."
+echo "If nothing else needs it, turn ADB debugging off on the TV (Settings, My Fire TV, Developer options)."

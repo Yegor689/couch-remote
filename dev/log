@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""What happened lately, from the server's journal: first what went wrong, then the timeline.
+
+    dev/log [SINCE]        SINCE: 10m, 2h, 1d or a time such as 10:45 (default 15m; 7d with --days)
+    dev/log 1h --problems  only what went wrong
+    dev/log --all          every entry, routine ones too
+    dev/log --follow       new entries as they come (Ctrl-C ends)
+    dev/log 7d --days      day by day and version by version: how smooth, how busy the TV, what went wrong
+    dev/log --load         what the TV is busy with now (about 2 s; also noted in a stall)
+
+The journal is ~/Library/Logs/couch-remote-events.jsonl (and .1, the one before): inputs, the
+app in front, the picture's delay, slow commands, page errors and, when the TV stalls, what kept
+it busy. Typed text is never in it, only its length.
+"""
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FILE = os.path.expanduser("~/Library/Logs/couch-remote-events.jsonl")
+KEYS = {3: "Home", 4: "Back", 19: "up", 20: "down", 21: "left", 22: "right", 23: "OK", 24: "vol+", 25: "vol-",
+        26: "power", 66: "Enter", 67: "delete", 82: "menu", 85: "play", 164: "mute", 176: "settings",
+        223: "sleep", 224: "wake"}
+
+
+def since(text, now):
+    if m := re.fullmatch(r"(\d+)([smhd])", text):
+        return now - int(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+    if m := re.fullmatch(r"(\d{1,2}):(\d\d)", text):
+        t = datetime.datetime.fromtimestamp(now).replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0)
+        return t.timestamp() - (86400 if t.timestamp() > now else 0)
+    raise SystemExit(__doc__.strip())
+
+
+def entries(start):
+    for path in (FILE + ".1", FILE):
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        d = json.loads(line)
+                    except ValueError:
+                        continue
+                    if d.get("at", 0) >= start:
+                        yield d
+        except FileNotFoundError:
+            pass
+
+
+def load_words(d):
+    top = ", ".join(f"{n} {v}%" for n, v in d.get("top", []))
+    return f"TV {d.get('busy', '?')}% busy, {d.get('free', '?')} MB free; most (% of one core): {top or 'unknown'}"
+
+
+def fps(d):
+    """Frames per second while the picture moved, or None if it hardly did."""
+    return d["moves"] / d["moving"] if d.get("moving", 0) >= 1 else None
+
+
+def tv_words(t):
+    """What the TV's sender said: how busy the TV was, and where a frame's time went."""
+    if not t:
+        return ""
+    out = f"; TV {t.get('busy', '?')}% busy" + (f" ({t['ours']}% ours)" if "ours" in t else "")
+    out += (f", {t['temp']:.0f} °C" if t.get("temp") else "") + (", slowed by heat" if t.get("hot") else "")
+    out += f", {t['avail'] // 1024} MB free" if t.get("avail") else ""
+    if t.get("taken"):
+        out += (f"; a frame waits {t['wait']}, copy {t['copy']}, encode {t['encode']}, send {t['send']} ms; "
+                f"{100 * max(0, t['offered'] - t['taken']) // max(1, t['offered'])}% skipped")
+    return out
+
+
+def words(d):
+    """(what to print, how important: 2 went wrong, 1 worth a line, 0 routine)"""
+    e = d["e"]
+    if e == "log":
+        m = d["m"] + (f"   [{' > '.join(d['where'])}]" if d.get("where") else "")
+        bad = re.search(r"failed|Error|crashed|breaking off|the encoder stopped|unavailable|refused|session ended", m)
+        # (each has an entry of its own)
+        known = re.match(r"(background task video failed|video size|\[tv\].*INFO|screensaver|connected to|the picture fell|Press Ctrl|Couch Remote is)", m)
+        return m, 2 if bad else 0 if known else 1
+    if e == "start":
+        return f"=== server started ({d.get('code') or 'version unknown'})", 1
+    if e == "slow":
+        return f"slow: {d['cmd']} took {d['s']} s", 2
+    if e == "timeout":
+        return f"no answer in {d['s']} s: {d['cmd']}", 2
+    if e == "load":
+        return f"TV stalled ({d['why']}): {load_words(d)}", 2
+    if e == "away":
+        return {"gone": "the TV can't be reached", "unready": "the TV answers, but adb doesn't", "setup": "no TV is set up yet"}.get(d["why"], "the TV is back"), \
+            2 if d["why"] else 1
+    if e == "front":
+        return f"in front: {d['app']} ({d.get('screen', '')})", 1
+    if e == "blank":
+        return f"black picture: {d['why'] or 'no reason known'}", 1 if d["why"] else 0
+    if e == "connected":
+        return f"connected by {d['route']} in {d['ms']} ms", 1
+    if e == "picture":
+        if "first_ms" in d:
+            return f"first picture after {d['first_ms']} ms ({d['q']})", 1
+        rate = f"{d['frames'] / max(1, d['s']):.1f} fps" if "moving" not in d else \
+            f"{fps(d):.0f} fps while moving ({d['moving']:.0f} of {d['s']:.0f} s)" if fps(d) else f"{d['frames']} frames"
+        late = f"usually {d['late']:.2f} and " if "late" in d else ""
+        return (f"picture{' (' + d['q'] + ')' if 'q' in d else ''}: {rate}, {d['kb'] * 8 / 1024 / max(1, d['s']):.1f} Mbit/s, "
+                f"{late}at most {d['behind']} s behind{tv_words(d.get('tv'))}"), 2 if d["behind"] > 1 else 1
+    if e == "nopicture":
+        return (f"no picture after {d['s']:.0f} s ({'x264' if d['x264'] else 'Android encoder'}, {d.get('app') or 'app unknown'}"
+                f"{', TV asleep' if d['asleep'] else ''}){tv_words(d.get('tv'))}"), 1 if d["asleep"] else 2
+    if e == "reset":
+        return f"encoder restart ({d['why']})" + ("" if d["done"] else ": not needed, one is due"), int(d["why"] == "behind")
+    if e == "viewers":
+        return f"pages open {d['pages']}, in view {d['in_view']}" + (f", scripts {d['scripts']}" if d["scripts"] else ""), 1
+    if e == "page":
+        return f"page {d['k']}: {d['m']}", 2 if d["k"] in ("error", "decoder", "stuck") else 1
+    if e == "input":
+        what = d.get("t")
+        if what == "key":
+            what = "key " + KEYS.get(d.get("c"), str(d.get("c")))
+        else:
+            what += "".join(f" {d[k]}" for k in ("a", "p", "q", "on", "mode", "v") if k in d and what != "touch")
+        return f"> {what}" + (f" ({d['chars']} characters)" if "chars" in d else ""), 1
+    return json.dumps(d), 0
+
+
+def show(rows):
+    """Print (time, text) rows; the same text again within a run is counted."""
+    i = 0
+    while i < len(rows):
+        at, text = rows[i]
+        n = 1
+        while i + n < len(rows) and rows[i + n][1] == text:
+            n += 1
+        ms = int(at % 1 * 1000)
+        print(f"{time.strftime('%m-%d %H:%M:%S', time.localtime(at))}.{ms:03d}  {text}" + (f"   x{n}" if n > 1 else ""), flush=True)
+        i += n
+
+
+def summary(es):
+    kinds = {}
+    for d in es:
+        text, level = words(d)
+        if level == 2:
+            key = re.sub(r"\d+(\.\d+)?", "N", text)[:90]
+            kinds.setdefault(key, []).append((d["at"], text))
+    behind = sum(d["e"] == "reset" and d["why"] == "behind" and d["done"] for d in es)
+    print(f"{len(es)} entries, {sum(d['e'] == 'start' for d in es)} server starts, "
+          f"{sum(d['e'] == 'connected' for d in es)} connections, {behind} encoder restarts because the picture fell behind")
+    if not kinds:
+        print("nothing went wrong")
+    for _, hits in sorted(kinds.items(), key=lambda kv: -len(kv[1])):
+        print(f"  {len(hits):3} x  {hits[-1][1][:170]}   (last {time.strftime('%H:%M:%S', time.localtime(hits[-1][0]))})")
+    print()
+
+
+def days(es):
+    """A line for each day, version and picture size: the averages, weighted by time in motion."""
+    rows, code = {}, "?"
+    for d in es:
+        if d["e"] == "start":
+            code = d.get("code") or "?"
+        day = time.strftime("%m-%d", time.localtime(d["at"]))
+        if d["e"] == "picture" and fps(d):
+            q = {"sharp": "1080p", "balanced": "720p", "smooth": "540p"}.get(d.get("q"), "?") + ("" if d.get("x264") else " old")
+            r = rows.setdefault((day, code, q), {"moving": 0, "moves": 0, "late": 0, "worst": 0, "s": 0, "busy": 0, "ours": 0})
+            t = d.get("tv") or {}
+            r["moving"] += d["moving"]
+            r["moves"] += d["moves"]
+            r["late"] += d["late"] * d["moving"]
+            r["worst"] = max(r["worst"], d["behind"])
+            if "busy" in t:
+                r["s"] += d["s"]
+                r["busy"] += t["busy"] * d["s"]
+                r["ours"] += t.get("ours", 0) * d["s"]
+        elif words(d)[1] == 2:
+            r = rows.setdefault((day, code, ""), {"bad": 0})
+            r["bad"] += 1
+    if not rows:
+        print("nothing to sum up (pictures are summed up since version 9d0488e)")
+    else:
+        print(f"{'day':6}{'version':16}{'size':10}{'fps':>5}{'behind':>8}{'worst':>7}{'TV busy':>9}{'ours':>6}{'in motion':>11}")
+    for (day, version, q), r in rows.items():
+        if "bad" in r:
+            print(f"{day:6}{version:16}{r['bad']} went wrong")
+            continue
+        busy = (f"{r['busy'] / r['s']:8.0f}%{r['ours'] / r['s']:5.0f}%" if r["s"] else f"{'-':>9}{'-':>6}")
+        print(f"{day:6}{version:16}{q:10}{r['moves'] / r['moving']:5.0f}{r['late'] / r['moving']:7.2f}s{r['worst']:6.1f}s{busy}"
+              f"{r['moving'] / 60:7.1f} min")
+
+
+def follow(level):
+    pos = os.path.getsize(FILE) if os.path.exists(FILE) else 0
+    while True:
+        time.sleep(0.3)
+        if not os.path.exists(FILE):
+            continue
+        if os.path.getsize(FILE) < pos:
+            pos = 0   # a new file
+        with open(FILE, encoding="utf-8") as f:
+            f.seek(pos)
+            new = f.read()
+            pos = f.tell()
+        es = [json.loads(x) for x in new.splitlines() if x.endswith("}")]
+        show([(d["at"], words(d)[0]) for d in es if words(d)[1] >= level])
+
+
+def load_now():
+    sys.path.insert(0, ROOT)
+    import firetv_remote as fr
+    adb = fr.find_adb()
+    serial = next((a for a in fr.load_tv().values() if a and subprocess.run(
+        [adb, "-s", a, "get-state"], capture_output=True, text=True).stdout.strip() == "device"), None)
+    if not serial:
+        raise SystemExit("the TV is not connected (open the remote first)")
+    out = subprocess.run([adb, "-s", serial, "shell", fr.LOAD_CMD], capture_output=True, text=True, timeout=30).stdout
+    print(load_words(fr.parse_load(out)))
+
+
+def main():
+    args = sys.argv[1:]
+    flags = {a for a in args if a.startswith("-")}
+    if flags - {"--all", "--problems", "--follow", "--load", "--days"}:
+        raise SystemExit(__doc__.strip())
+    if "--load" in flags:
+        return load_now()
+    level = 0 if "--all" in flags else 2 if "--problems" in flags else 1
+    if "--follow" in flags:
+        return follow(level)
+    now = time.time()
+    es = list(entries(since(next((a for a in args if not a.startswith("-")), "7d" if "--days" in flags else "15m"), now)))
+    if "--days" in flags:
+        return days(es)
+    summary(es)
+    if level < 2:
+        show([(d["at"], text) for d in es for text, lv in [words(d)] if lv >= level])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyboardInterrupt, BrokenPipeError):
+        pass

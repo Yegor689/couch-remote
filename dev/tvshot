@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""A screenshot of the TV, cropped and scaled in one step.
+
+    dev/tvshot OUT.png                     the whole screen, 960 px wide
+    dev/tvshot OUT.png --crop X Y W H      only that part (TV pixels, 1920 x 1080, as `look` prints)
+    dev/tvshot OUT.png --width 1920        another width (the crop keeps its own size if smaller)
+    dev/tvshot OUT.png --png               the TV's own full PNG (`screencap -p`: exact, but up to 10 s)
+
+By default the picture is the screen reader's JPEG (well under a second). Prints the file's
+path, size and time. Needs the server running (it serves /shot).
+"""
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PORT = 8766
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Screenshot of the TV, cropped and scaled.")
+    ap.add_argument("out")
+    ap.add_argument("--crop", nargs=4, type=int, metavar=("X", "Y", "W", "H"))
+    ap.add_argument("--width", type=int, default=960)
+    ap.add_argument("--png", action="store_true")
+    a = ap.parse_args()
+    token = open(os.path.join(ROOT, ".token")).read().strip()
+    start = time.monotonic()
+    # Crops need the full picture; otherwise ask the TV for the size we want.
+    query = "" if a.png else f"&fast=1&w={1920 if a.crop else a.width}"
+    with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/shot?t={token}{query}", timeout=70) as r:
+        data = r.read()
+    out = os.path.abspath(a.out)
+    with tempfile.NamedTemporaryFile(suffix=".png" if a.png else ".jpg", delete=False) as f:
+        f.write(data)
+        src = f.name
+    try:
+        def sips(*args):
+            subprocess.run(["sips", *args], check=True, capture_output=True)
+        # sips scales before it crops when given both: one step at a time.
+        fmt = ["-s", "format", "png" if out.lower().endswith(".png") else "jpeg"]
+        if a.crop:
+            x, y, w, h = a.crop
+            sips(*fmt, "-c", str(h), str(w), "--cropOffset", str(y), str(x), src, "--out", out)
+            if w > a.width:
+                sips("--resampleWidth", str(a.width), out)
+        else:
+            sips(*fmt, src, "--out", out)
+            if a.png or a.width != 1920:
+                sips("--resampleWidth", str(a.width), out)
+    finally:
+        os.unlink(src)
+    r = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", out], capture_output=True, text=True)
+    size = "x".join(ln.split()[-1] for ln in r.stdout.splitlines()[1:])
+    print(f"{out}  {size}  {time.monotonic() - start:.1f}s")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
