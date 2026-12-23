@@ -106,7 +106,7 @@ Helpers worth reusing:
 - `Device.say(msg)`: a short notice over the picture.
 - `fg_msg()`: the name of the app in front.
 - `SYSTEM_LABELS`: names for system screens.
-- `APPS`: the remote's app keys.
+- `remote_of(out)`: which of the page's remotes a TV came with (`REMOTE_CMD`, `MODEL_REMOTES`). `MODEL_KEYS`: devices with key codes of their own for Live TV and Recent apps.
 - `HIDDEN_APPS`: apps left out of the app drawer.
 
 ## 5. Protocols
@@ -129,8 +129,7 @@ Helpers worth reusing:
 | `touch {a: 0 down / 1 up / 2 move, x, y}` | Coordinates in video pixels. The page sends it for a mouse drag (after 8 px), and in touch apps also for a press held still for 0.25 s (`HOLD_MS`), so long presses and moving icons work. The page learns the mode from `fg.mode`. |
 | `click {x, y}` | Smart click: touch, or accessibility/D-pad. |
 | `wheel {x, y, dx, dy, k}` | Two-finger scrolling (page px; `k` turns them into TV px). In touch apps it moves a virtual finger (`wheel_drag`: down at the pointer, follows, lifts 0.12 s after the last event), so gestures like a launcher's swipe up work. On Fire OS screens it presses arrow keys. |
-| `app {a: netflix\|prime\|youtube\|disney}` | Remote app keys. |
-| `launch {p}` | Opens a package, which must be in the app list. |
+| `launch {p}` | Opens a package, which must be installed. Also what the remote's app buttons send. |
 | `search` | Opens Fire TV search. |
 | `system {a: settings\|quick\|ambient\|devtools}` | The Apps tab's System buttons (`SYSTEM_SCREENS`, `Device.open_system`): Settings by `am start -n …/.ui.MainSettingsActivity` (it is a screen of the Home app), Quick settings by keycode 176 (the TV's Settings key opens Quick settings), Ambient by starting `com.amazon.screensaver`, Dev tools by `am start -n com.amazon.ssm/.ControlPanel` (Amazon's Developer Tools Menu, "System Status Monitor" in the app list; see `tv-map.md`). Unknown names are ignored. Profiles can't be offered: the picker activity is permission-protected (`checkStartAnyActivityPermission`). |
 | `xray` | One System X-Ray reading (`Device.read_xray`, a background `more` job). The page asks every 1.5 s while its X-Ray is on. Answer: `{t:"xray", w, h, hz, app, appk, totalk, availk, rssi, ch, bps, cpu, temp, hot, vh, fps, behind}` (`app` is the front app's name; `ch` from `wifi_channel(freq)`; `bps` the download speed from the rx bytes since the last reading, `null` on the first), or `{t:"xray", err}`. |
@@ -171,7 +170,7 @@ JSON messages:
 | `away {why}` | Why the TV can't be reached: `gone`, `unready` (it answers, adb doesn't) or empty. |
 | `nav {m}` | Short notice over the picture. |
 | `xray {…}` or `xray {err}` | A System X-Ray reading for the overlay (fields under `xray` above). |
-| `apps {installed}` | Which remote app keys work. |
+| `apps {installed, remote}` | Every installed package, and the remote that suits this TV (`""` until it is known). |
 | `allapps {apps:[{p, l, i, u}]}` | App list with icons; `u:1` marks apps that may be uninstalled; `k` carries a protected app's reason. |
 | `inputs {list:[{id, name, plugged}]}` | HDMI inputs. |
 | `health {wifi, storage, memory, uptime, route}` | TV status. |
@@ -267,6 +266,8 @@ The parser is `parse_script()`. There are two descriptions to keep in step: `SCR
 ## 7. The page
 
 - **Layout:** `#stage`, which holds `#bar` and `#view > #pic > canvas#screen, #nav, #sleep`, and `#remote`, which holds `#rwrap`: the chips (Sleep/Wake, Sound with its `#soundmenu`, More) and the remote body. Keyboard and mouse help lives in the settings popover (`#help`).
+- **Remotes:** `REMOTES` holds five, as rows of names from `KEY`, `vol`, `VOL`, `CH`, `ring`, and numbers for app buttons; `drawRemote()` draws the one in use into `#body`. Names: `basic`, `simple`, `apps`, `pro`, `full` (a TCL Fire TV's). `remoteName()`: the user's choice (localStorage `remote`), else the one that suits the TV (`remoteFits`), else `full`. The choice is a view of the setup (`setupRemotes`), opened from the settings popover or the setup's last step.
+- **App buttons:** `slots` (localStorage `appButtons`), five of `{p, l, i}` or null, shared by all remotes. A right-click, or a click on an empty one or on an app this TV doesn't have, opens the Apps tab to choose (`pickApp`, `picking`); there a click then sets the button and opens nothing. `KNOWN_APPS` have a label of their own.
 - **More panel:** `#more` covers the remote, with tabs Apps / TV / Script.
   - **Apps:** the search box first (`#appq`, it filters System and Apps), then three headed sections. Inputs: Live TV and the HDMI inputs that have something plugged in as chips (`#sources`; "Nothing plugged into HDMI" when none; hidden while searching, as it isn't searched). System: the System buttons (`#syslist`: Settings, Quick settings, Search, Ambient, Dev tools; line icons on blue tiles, `.sysitem`, two rows a third wide like the app columns, the second row centred). Apps: the app grid. A heading hides when its section has no match. The search matches a System button's name and hover text; Enter opens the first app match, else the first System match. Right-clicking a tile opens `#appmenu`: a confirm to uninstall (Cancel has focus), or why it can't be (built in, or protected, with `a.k` as the reason).
   - **Apps:** a Recent row first: the last three apps that were in front while this window was open (localStorage `ftvRecent`), hidden while searching.
@@ -427,6 +428,14 @@ The same with Android's encoder (the fallback), `dev/measure all`, 2026-12-22, t
 - Checked on Google's Android TV 14 emulator (a locked `user` build, with a new ADB key): the ADB download, the TV's real "Allow" question, connecting within 3 s of Allow, and Tailscale's APK installed and opened from the setup (12 s). Also the signature of Tailscale's real Mac installer, and a search on a real network. Not yet: signing in to Tailscale on both and the address that follows, and all of it on a Fire TV that never saw this app.
 - That emulator has no 32-bit programs, so `ftvr-x264` can't start there: the session goes on with Android's encoder, and the picture comes about a second later.
 - The helper's output is read line by line, and lines that aren't JSON answers are skipped (noted in the journal as `helper`): some graphics drivers print there too, which used to turn sharp stills off.
+
+### The remotes (`test_setup.py`, `wake_key_tests`)
+
+- Known sticks and Cubes go by model code. Anything else with an HDMI input is a TV: TCL's gets `full`, another maker's `pro`. An unknown stick gets `simple`. A remote the user has chosen always stays.
+- Every remote has the arrows, OK, Back, Home and Menu, and no key twice. The small ones in the choice are drawings: their keys send nothing.
+- An app button starts only what is installed. Prime Video is `com.amazon.firebat` or `com.amazon.avod`, whichever the TV has.
+- The 4K sticks of 2023 use 300 for Live TV and 307 for Recent apps, the third Cube 297 and 304 (from HA-Firemote; not tried on one).
+- Read from the TCL TV: four HDMI entries, listed twice, and TCL in the fingerprint, so it gets `full`. The Android TV 14 emulator has none and gets `simple`; there an app button was set and opened its app.
 
 ### The demo (`test_demo.py`)
 

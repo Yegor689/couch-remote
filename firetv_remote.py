@@ -183,13 +183,30 @@ GRID_LIMIT = 300       # ...on Fire TV's Search page, where each is several key 
 # so it always runs the page code of the server it talks to.
 SERVER_RUN = secrets.token_hex(4)
 
-# Apps the remote's shortcut buttons may start (nothing else can be started).
-APPS = {
-    "netflix": "com.netflix.ninja",
-    "prime": "com.amazon.firebat",
-    "youtube": "com.amazon.firetv.youtube",
-    "disney": "com.disney.disneyplus",
+# Which of the page's remotes (REMOTES there) a TV came with. Which device has which remote, and the
+# keys of MODEL_KEYS, come from HA-Firemote (GPL-3.0, https://github.com/PRProd/HA-Firemote).
+REMOTE_CMD = ("echo @@remote; getprop ro.product.model; getprop ro.build.fingerprint; "
+              "dumpsys tv_input | grep -c 'type=9'")   # (type 9: an HDMI input, so it is a TV)
+MODEL_REMOTES = {
+    "AFTB": "basic", "AFTS": "basic", "AFTN": "basic", "AFTM": "basic", "AFTA": "basic",   # Fire TV 1-3, first Stick and Cube
+    "AFTT": "simple", "AFTMM": "simple", "AFTSS": "simple", "AFTSSS": "simple",   # Stick 2, 4K, Lite / HD, 3
+    "AFTKA": "apps", "AFTKM": "apps", "AFTR": "apps",       # Stick 4K Max, 4K (2023), Cube 2
+    "AFTKRT": "pro", "AFTGAZL": "pro",                      # Stick 4K Max (2023), Cube 3
 }
+KC_RECENTS = 187
+# These devices give their Live TV and Recent apps buttons key codes of their own.
+MODEL_KEYS = {"AFTKM": {KC_LIVE_TV: 300, KC_RECENTS: 307}, "AFTKRT": {KC_LIVE_TV: 300, KC_RECENTS: 307},
+              "AFTGAZL": {KC_LIVE_TV: 297, KC_RECENTS: 304}}
+
+
+def remote_of(out):
+    """REMOTE_CMD's answer -> (the remote the TV came with, its model)."""
+    lines = [x.strip() for x in out.splitlines()] + [""] * 3
+    model, brand, hdmi = lines[0], lines[1].partition("/")[0].upper(), lines[2]
+    if hdmi.isdigit() and int(hdmi) and model not in MODEL_REMOTES:
+        return ("full" if brand == "TCL" else "pro"), model
+    return MODEL_REMOTES.get(model, "simple"), model
+
 
 # The "More" panel's app list leaves out these (Fire OS internals, or the Home button's job).
 HIDDEN_APPS = {
@@ -757,6 +774,7 @@ class Device:
         self.last_still_at = 0.0
         self.still_for = None    # the quiet period (by its last_big) we already sent a still for
         self.installed = set()
+        self.remote, self.model_keys = "", {}   # the page's remote that fits this TV; its odd keys
         self.nav_task = None
         self.grid_pending = []   # characters waiting to be pressed on the search grid
         self.grid_task = None
@@ -997,7 +1015,10 @@ class Device:
                 rc, out = await self.adb.shell(f"chmod 755 {DEVICE_ENCODER}", timeout=20)
             fast = rc == 0
         self.set_fast(fast)
-        rc, out = await self.adb.shell("pm list packages", timeout=20)
+        rc, out = await self.adb.shell("pm list packages; " + REMOTE_CMD, timeout=20)
+        out, _, about = out.partition("@@remote")
+        self.remote, model = remote_of(about.strip())
+        self.model_keys = MODEL_KEYS.get(model, {})
         self.installed = {l.split(":", 1)[1].strip() for l in out.splitlines() if l.startswith("package:")}
         self.hub.broadcast_json(self.apps_msg())
 
@@ -1715,7 +1736,7 @@ class Device:
         return {"t": "cfg", "codec": self.codec_string, "w": self.w, "h": self.h}
 
     def apps_msg(self):
-        return {"t": "apps", "installed": [k for k, p in APPS.items() if p in self.installed]}
+        return {"t": "apps", "installed": sorted(self.installed), "remote": self.remote}
 
     # ---- foreground tracking (decides touch vs D-pad clicks)
 
@@ -1992,7 +2013,7 @@ class Device:
                 self.say(f"Couldn't open {label}")
 
     def launch(self, pkg):
-        if self.all_apps and pkg in {a["p"] for a in self.all_apps}:
+        if pkg in self.installed or self.all_apps and pkg in {a["p"] for a in self.all_apps}:
             self.more("launch", lambda: self.open_app(pkg), after=True)   # the last click wins
 
     def app_label(self, pkg):
@@ -3887,7 +3908,7 @@ async def run_script(hub, src, emit):
 
 
 RECORD_KEYS = {code: name for name, code in reversed(list(SCRIPT_KEYS.items()))} | {178: "input"}
-RECORD_TYPES = ("key", "enter", "text", "touch", "click", "wheel", "app", "search", "launch", "system",
+RECORD_TYPES = ("key", "enter", "text", "touch", "click", "wheel", "search", "launch", "system",
                 "input", "closeapp", "audio")
 RECORD_PAUSE = 1.0        # a pause this long after something that loads becomes a wait
 
@@ -4033,8 +4054,8 @@ class Recorder:
                 elif dev.last_wheel_key != key_at:
                     self.key(RECORD_KEYS[dev.wheel_code], when)
             return after
-        elif t in ("app", "launch", "system"):
-            name = SYSTEM_SCREENS[m["a"]][0] if t == "system" else APPS[m["a"]] if t == "app" else str(m.get("p", ""))
+        elif t in ("launch", "system"):
+            name = SYSTEM_SCREENS[m["a"]][0] if t == "system" else str(m.get("p", ""))
             if t != "system" and dev.all_apps:
                 label = dev.app_label(name)
                 pick = script_app(dev, label)
@@ -4561,7 +4582,7 @@ def note_message(t, m):
              **{k: m[k] for k in ("c", "a", "p", "q", "on", "mode", "v") if isinstance(m.get(k), (str, int))})
 
 
-INPUTS = ("key", "enter", "text", "touch", "click", "wheel", "app", "search", "launch", "system")
+INPUTS = ("key", "enter", "text", "touch", "click", "wheel", "search", "launch", "system")
 
 
 class Web:
@@ -4747,14 +4768,15 @@ class Web:
         num = lambda k: float(m.get(k, 0))  # noqa: E731
         if t in INPUTS:
             dev.note_input()
-        if t in ("key", "enter", "touch", "click", "wheel", "app", "search", "launch", "input", "system") and not (
+        if t in ("key", "enter", "touch", "click", "wheel", "search", "launch", "input", "system") and not (
                 t == "key" and m.get("c") == KC_DEL):
             dev.grid_at = None   # the highlight may move: find it again before typing
         if t == "key":
             code = int(m["c"])
+            code = dev.model_keys.get(code, code)
             if code == KC_DEL and (dev.grid_pending or dev.fg_pkg == LAUNCHER_PKG):
                 dev.grid_type("\b")   # in order with letters still being typed
-            elif code == KC_LIVE_TV and dev.tv_asleep:
+            elif int(m["c"]) == KC_LIVE_TV and dev.tv_asleep:
                 dev.more("launch", lambda: dev.open_key(code), after=True)
             elif 0 < code < 400:
                 dev.key(code)
@@ -4770,10 +4792,6 @@ class Web:
             dev.click(num("x"), num("y"))
         elif t == "wheel":
             dev.wheel(num("x"), num("y"), num("dx"), num("dy"), float(m.get("k", 1)) or 1.0)
-        elif t == "app":
-            pkg = APPS.get(m.get("a"))
-            if pkg:
-                dev.more("launch", lambda: dev.open_app(pkg), after=True)
         elif t == "rv":
             dev.reset_video("page asked")
         elif t == "via":
@@ -5029,19 +5047,19 @@ PAGE = r"""<!DOCTYPE html>
            background: radial-gradient(circle at 50% 30%, #6fd3dc 0%, #3eb3bf 60%, #2c96a1 100%); }
   .k.mic svg.i { width:26px; height:26px; }
   /* D-pad */
-  #ring { position:relative; width:176px; height:176px; border-radius:50%; margin:2px auto;
+  .ring { position:relative; width:176px; height:176px; border-radius:50%; margin:2px auto;
           background: radial-gradient(circle at 50% 35%, #34353a 0%, #232428 60%, #19191c 100%);
           box-shadow: 0 6px 14px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.08), inset 0 -3px 8px rgba(0,0,0,.45); }
-  #ring button { position:absolute; background:none; border:0; color:#9fa4ad; cursor:pointer; width:56px; height:56px;
+  .ring > * { position:absolute; background:none; border:0; color:#9fa4ad; cursor:pointer; width:56px; height:56px;
                  display:flex; align-items:center; justify-content:center; padding:0; border-radius:50%; }
-  #ring button:hover { color:#fff; }
-  #ring button:active { color:var(--accent); }
-  #ring .u { top:2px; left:60px; } #ring .d { bottom:2px; left:60px; }
-  #ring .l { left:2px; top:60px; } #ring .r { right:2px; top:60px; }
-  #ring .ok { left:48px; top:48px; width:80px; height:80px; color:#d9dce1; font:600 12px/1 inherit; letter-spacing:.08em;
+  .ring > :hover { color:#fff; }
+  .ring > :active { color:var(--accent); }
+  .ring .u { top:2px; left:60px; } .ring .d { bottom:2px; left:60px; }
+  .ring .l { left:2px; top:60px; } .ring .r { right:2px; top:60px; }
+  .ring .ok { left:48px; top:48px; width:80px; height:80px; color:#d9dce1; font:600 12px/1 inherit; letter-spacing:.08em;
               background: radial-gradient(circle at 50% 30%, #2f3034 0%, #1e1f22 70%);
               box-shadow: 0 0 0 3px #151518, 0 0 0 4px rgba(255,255,255,.05), inset 0 2px 4px rgba(255,255,255,.06), 0 4px 10px rgba(0,0,0,.5); }
-  #ring .ok:active { transform:scale(.97); color:var(--accent); }
+  .ring .ok:active { transform:scale(.97); color:var(--accent); }
   /* rockers */
   .rocker { display:flex; flex-direction:column; align-items:center; gap:5px; }
   .rocker .lbl { color:#c9ccd2; font:700 10px/1 inherit; letter-spacing:.08em; }
@@ -5049,7 +5067,7 @@ PAGE = r"""<!DOCTYPE html>
                   border-radius:25px; padding:4px 0;
                   background: linear-gradient(180deg, #34353a, #1f2023);
                   box-shadow: 0 3px 6px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.09); }
-  .rocker .pill button { background:none; border:0; color:#eceef2; width:50px; height:58px; cursor:pointer;
+  .rocker .pill > :not(.dots) { background:none; border:0; color:#eceef2; width:50px; height:58px; cursor:pointer;
                          display:flex; align-items:center; justify-content:center; padding:0; border-radius:25px; }
   .rocker .pill button:hover { background:rgba(255,255,255,.05); }
   .rocker .pill button:active { color:var(--accent); }
@@ -5063,8 +5081,30 @@ PAGE = r"""<!DOCTYPE html>
   .k .pv small { display:block; color:#00a8e1; font-size:8.5px; }
   .k .ds { color:#f2f5ff; font-size:10.5px; font-style:italic; }
   .k .yt { color:#fff; font-size:10px; letter-spacing:-.02em; }
-  .k .tcl { color:#fff; font-size:10px; }
-  .k .tcl sup { color:#9ad; font-size:7px; }
+  .k.app.wide { width:80px; height:42px; border-radius:21px; }
+  .k.app img { width:100%; height:100%; border-radius:inherit; object-fit:cover; }
+  .k.app b { font-size:10px; line-height:1.05; max-width:46px; overflow:hidden; text-overflow:ellipsis; }
+  .k.app.none { opacity:.38; }   /* not on this TV */
+  .k.app.empty { color:#6a707b; background:none; box-shadow:inset 0 0 0 1.5px #3a3f49; }
+  .k.app.empty svg.i { width:18px; height:18px; }
+  /* volume across, on the smaller remotes */
+  .vol { display:flex; align-items:center; justify-content:space-between; width:114px; height:50px; border-radius:25px;
+         background:linear-gradient(180deg, #34353a, #1f2023); box-shadow:0 3px 6px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.09); }
+  .vol > :not(span) { background:none; border:0; color:#eceef2; width:42px; height:50px; padding:0; display:flex; align-items:center;
+                justify-content:center; cursor:pointer; border-radius:25px; }
+  .vol button:hover { background:rgba(255,255,255,.05); } .vol button:active { color:var(--accent); }
+  .vol span { color:#c9ccd2; font:700 10px/1 inherit; letter-spacing:.08em; }
+  /* choosing a remote (setup, "Remote"): each one drawn small */
+  #setup.wide .card { width:min(860px,100%); }
+  #remotes { display:flex; flex-wrap:wrap; gap:12px; justify-content:center; align-items:stretch; margin:16px 0 4px; }
+  #remotes button { background:none; border:1.5px solid transparent; border-radius:16px; color:var(--text); cursor:pointer; font:inherit;
+                    padding:12px 11px 10px; display:flex; flex-direction:column; align-items:center; gap:9px; width:146px; }
+  #remotes button:hover { background:var(--btn); }
+  #remotes button.on { border-color:var(--accent); background:#1d2229; }
+  #remotes .pic { zoom:.5; flex:1; pointer-events:none; } #remotes .pic i { font-style:normal; }
+  #remotes b { font-weight:600; } #remotes small { color:var(--muted); font-size:11.5px; margin-top:-7px; min-height:15px; }
+  #pickbar { display:flex; align-items:center; gap:8px; background:#1d2f3a; border-radius:10px; padding:8px 8px 8px 12px; margin-bottom:10px; }
+  #pickbar span { flex:1; } #pickbar button { background:var(--btn2); border:0; border-radius:8px; color:var(--text); cursor:pointer; font:inherit; padding:5px 10px; }
   .tog svg.i { width:16px; height:16px; display:block; }
   #shot { padding:4px 8px; }
   /* ---- "More" panel: slides over the remote */
@@ -5264,7 +5304,8 @@ PAGE = r"""<!DOCTYPE html>
           <button data-r="home">Home network</button><button data-r="tailscale">Tailscale</button></div></div>
         <div class="srow"><span>Setup</span>
           <div class="seg"><button data-setup="tv" title="Connect another TV, or this one at its new address">TV</button><button
-            data-setup="away" title="Reach the TV away from home">Tailscale</button></div></div>
+            data-setup="away" title="Reach the TV away from home">Tailscale</button><button
+            data-setup="remotes" title="Another remote, or other app buttons">Remote</button></div></div>
         <div class="sect">Picture</div>
         <div class="srow"><span>Size</span>
           <div id="quality" class="seg" title="The TV encodes video in software: smaller pictures move more smoothly.">
@@ -5306,48 +5347,12 @@ PAGE = r"""<!DOCTYPE html>
       </div></div>
     <button class="chip" id="morebtn" title="Apps, inputs, TV status and details, scripts"><i data-i="grid"></i>More</button>
   </div>
-  <div class="body">
-    <div class="row"><button class="k" data-k="164" title="Mute"><i data-i="mute"></i></button>
-      <button class="k power" data-k="26" title="Power (same as the remote's button)"><i data-i="power"></i></button></div>
-    <div class="row"><button class="k" data-k="178" title="Input"><i data-i="input"></i></button>
-      <button class="k" data-k="82" title="Menu"><i data-i="menu"></i></button></div>
-    <div id="ring">
-      <button class="u" data-k="19" data-rep title="Up"><i data-i="up"></i></button>
-      <button class="d" data-k="20" data-rep title="Down"><i data-i="down"></i></button>
-      <button class="l" data-k="21" data-rep title="Left"><i data-i="left"></i></button>
-      <button class="r" data-k="22" data-rep title="Right"><i data-i="right"></i></button>
-      <button class="ok" data-k="23" title="OK">OK</button></div>
-    <div class="row"><button class="k" data-k="4" title="Back"><i data-i="back"></i></button>
-      <span></span><button class="k" data-k="3" title="Home"><i data-i="home"></i></button></div>
-    <div class="row c" style="margin-top:-30px"><button class="k mic" data-act="search"
-      title="Opens Fire TV search. (Alexa only listens to the real remote&rsquo;s mic, or say &ldquo;Alexa&rdquo; to the TV.)"><i data-i="mic"></i></button></div>
-    <div class="row" style="margin-top:-30px"><button class="k" data-k="176" title="Quick settings"><i data-i="gear"></i></button>
-      <span></span><button class="k" data-k="170" title="Live TV"><i data-i="tv"></i></button></div>
-    <div class="row">
-      <div class="rocker"><span class="lbl">VOL</span><div class="pill">
-        <button data-k="24" data-rep title="Volume up"><i data-i="plus"></i></button>
-        <span class="dots">&bull;<br>&bull; &bull;</span>
-        <button data-k="25" data-rep title="Volume down"><i data-i="minus"></i></button></div></div>
-      <div class="mid" style="padding-top:15px">
-        <button class="k app" disabled title="TCLtv+ is not on this TV"><span class="tcl">TCL<sup>tv+</sup></span></button>
-        <button class="k app" data-app="prime" title="Prime Video"><span class="pv">prime<small>video</small></span></button></div>
-      <div class="rocker"><span class="lbl">CH</span><div class="pill">
-        <button data-k="166" data-rep title="Channel up"><i data-i="up"></i></button>
-        <span class="dots">&bull; &bull;</span>
-        <button data-k="167" data-rep title="Channel down"><i data-i="down"></i></button></div></div>
-    </div>
-    <div class="row"><button class="k" data-k="89" data-rep title="Rewind"><i data-i="rew"></i></button>
-      <button class="k" data-k="85" title="Play / pause"><i data-i="pp"></i></button>
-      <button class="k" data-k="90" data-rep title="Fast forward"><i data-i="ff"></i></button></div>
-    <div class="row"><button class="k app big" data-app="netflix" title="Netflix"><span class="nf">NETFLIX</span></button>
-      <button class="k app big" data-app="disney" title="Disney+"><span class="ds">Disney+</span></button>
-      <button class="k app big" data-app="youtube" title="YouTube"><span class="yt">YouTube</span></button></div>
-  </div>
+  <div id="body"></div>
 </div>
 <div id="more">
   <div class="head"><div class="seg" id="mtabs"><button data-p="apps" class="on">Apps</button><button data-p="tv">TV</button><button data-p="script">Script</button></div>
     <button class="x" id="mclose" title="Close (Esc)"><i data-i="close"></i></button></div>
-  <div class="pane on" id="p-apps"><input id="appq" placeholder="Search apps and system screens" autocomplete="off" spellcheck="false">
+  <div class="pane on" id="p-apps"><div id="pickbar" hidden><span>Choose an app for this button</span><button id="pickno">Leave empty</button></div><input id="appq" placeholder="Search apps and system screens" autocomplete="off" spellcheck="false">
     <div class="sect" id="h-recent" hidden>Recent</div>
     <div id="recentlist" class="apps" hidden></div>
     <div class="sect" id="h-inputs">Inputs</div>
@@ -5640,10 +5645,9 @@ function connect() {
       else if (m.t === "blank") { if (!m.err) { cov.blank = m; showCover(); } }   // (an error there needs no popup)
       else if (m.t === "xray") showXray(m);   // shows its own error, not a popup every reading
       else if (m.err) showNav(m.err);
-      else if (m.t === "apps") document.querySelectorAll("[data-app]").forEach(b => {
-        if (b.dataset.tip === undefined) b.dataset.tip = b.title;   // remember "Netflix" etc.
-        b.disabled = !m.installed.includes(b.dataset.app);
-        b.title = b.disabled ? b.dataset.tip + " (not installed)" : b.dataset.tip; });
+      else if (m.t === "apps") { if (m.installed.length) onTv = new Set(m.installed);
+        if (m.remote && m.remote !== fits) { fits = m.remote; localStorage.setItem("remoteFits", fits); }
+        drawRemote(); showSetup(); }
       else if (m.t === "nav") showNav(m.m);
       else if (m.t === "sleep") showSleep(m.on);
       else if (m.t === "saver") { cov.saver = m.on; cov.stale = cov.stale || m.on; showWaking(false); }
@@ -5916,6 +5920,7 @@ document.querySelectorAll("#routes button").forEach(b => b.onclick = () => {
 
 // ---- the guided setup: "tv" connects a TV, "away" sets up Tailscale. The server does the work and
 // sends how far it is (class Setup); the steps here follow from that.
+let suFrom = "";   // where "Remote" was opened from
 let su = null, suView = "", suOn = false, suDone = false, suHtml = "", suTimer = null;   // suOn: "ADB debugging is on" was clicked
 const suBusy = (...jobs) => su.busy && jobs.includes(su.busy) ? `<div class="busy">${escHtml(su.text || "Working...")}</div>` : "";
 const suErr = on => on && su.err ? `<div class="err" role="alert">${escHtml(su.err)}</div>` : "";
@@ -5950,7 +5955,8 @@ function setupTv() {
     [su.asking ? "Allow this Mac on the TV" : "Find the TV", suDone, find],
     [suDone ? `Connected to ${escHtml(su.tv || "the TV")}` : "Use it", false,
       `<p>That's it. To reach the TV away from home too, set up Tailscale, a free private network. You can also do that later.</p>
-       <div class="go">${suBtn("close", "Start using it", "main")}${suBtn("away", "Set up Tailscale")}</div>`],
+       <p>Your remote: <b>${REMOTES[remoteName()][0]}</b>${!localStorage.getItem("remote") && fits ? ", which suits this TV" : ""}.</p>
+       <div class="go">${suBtn("close", "Start using it", "main")}${suBtn("remotes", "Choose another remote")}${suBtn("away", "Set up Tailscale")}</div>`],
   ]);
 }
 function setupAway() {
@@ -5979,11 +5985,19 @@ function setupAway() {
         <div class="go">${suBtn("close", "Done", "main")}${suBtn("forget", "Stop using Tailscale", "plain")}</div></div></div>`
       : suBusy("use") + suErr(true) + `<div class="go"><input id="suaddr" placeholder="or type its 100.x address" aria-label="The TV's Tailscale address" spellcheck="false" autocomplete="off">${suBtn("typed", "Connect")}</div>`);
 }
+function setupRemotes() {
+  return `<h1>Your remote</h1><p class="lead">Pick the one you like. They all work with any Fire TV, but a stick may ignore some of the TV's buttons.</p>
+    <div id="remotes">${Object.entries(REMOTES).map(([k, [name]]) => `<button data-a="remote" data-r="${k}" class="${k === remoteName() ? "on" : ""}" aria-pressed="${k === remoteName()}">
+      <span class="pic" aria-hidden="true">${remoteHtml(k, false).replace(/<button/g, "<i").replace(/<\/button>/g, "</i>")}</span><b>${name}</b><small>${k === fits ? "Suits your TV" : ""}</small></button>`).join("")}</div>
+    <p class="lead" style="margin:12px 0 0">To change an app button, right-click it on the remote. An empty one shows a plus.</p>
+    <div class="go">${suBtn("back", "Done", "main")}</div>`;
+}
 function showSetup() {
   if (!suView || !su) return;
   if (suView === "tv" && su.tv && !su.busy && !su.err && suWait) { suWait = false; suDone = true; }
   const x = su.home || su.tailscale ? `<button class="x" data-a="close" title="Close"><svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS.close}</svg></button>` : "";
-  const html = x + (suView === "tv" ? setupTv() : setupAway());
+  const html = x + (suView === "tv" ? setupTv() : suView === "away" ? setupAway() : setupRemotes());
+  $("setup").classList.toggle("wide", suView === "remotes");
   if (html === suHtml) return;   // (keeps what is being typed, and the focus)
   const typed = $("suaddr") && $("suaddr").value, focused = document.activeElement === $("suaddr");
   suHtml = html;
@@ -5995,7 +6009,8 @@ let suWait = false;   // a TV was chosen here: the setup is done once the server
 function openSetup(view) {
   if (suView === view) return;
   closeSettings();
-  suView = view; suDone = suWait = false; suHtml = "";
+  suFrom = view === "remotes" ? suView : ""; if (view !== "remotes") suDone = suWait = false;
+  suView = view; suHtml = "";
   if (view === "tv") suOn = !!(su && su.home);   // (it was on before: go straight to finding it)
   $("setup").classList.add("on");
   clearInterval(suTimer);
@@ -6014,7 +6029,9 @@ $("setup").addEventListener("click", e => {
   const b = e.target.closest("button[data-a]"); if (!b) return;
   const a = b.dataset.a;
   if (a === "close") closeSetup();
-  else if (a === "away") openSetup("away");
+  else if (a === "away" || a === "remotes") openSetup(a);
+  else if (a === "remote") { localStorage.setItem("remote", b.dataset.r); drawRemote(); showSetup(); }
+  else if (a === "back") { if (suFrom === "tv") { suView = "tv"; suHtml = ""; showSetup(); } else closeSetup(); }
   else if (a === "on") { suOn = true; send({t:"setup", a:"find"}); showSetup(); }
   else if (a === "use") suUse(b.dataset.addr);
   else if (a === "typed") suUse($("suaddr").value);
@@ -6160,6 +6177,7 @@ const ICONS = {
   code: '<path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5"/>',
   search: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',
   frame: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 16l5-5 4.5 4.5 3-3 4.5 4.5"/>',
+  recents: '<rect x="4" y="8" width="11.5" height="11.5" rx="2"/><path d="M8.5 4.5h9A2 2 0 0 1 19.5 6.5v9"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
 };
 document.querySelectorAll("i[data-i]").forEach(el => {
@@ -6183,7 +6201,6 @@ function fitRemote() {
   }
   box.style.overflowY = z <= 0.6 ? "auto" : "hidden";
 }
-new ResizeObserver(fitRemote).observe($("remote"));
 
 // ---- remote buttons (hold to repeat where marked)
 // A held key repeats until it is released. Every way a hold can end stops it (release,
@@ -6191,16 +6208,93 @@ new ResizeObserver(fitRemote).observe($("remote"));
 // "pointerup" can never leave the volume climbing.
 const stopRepeats = new Set();
 const stopAllRepeats = () => stopRepeats.forEach(f => f());
-document.querySelectorAll("#remote [data-k], #remote [data-app], #remote [data-act]").forEach(b => {
+function bindKey(b) {
   let t1, t2;
-  const fire = () => b.dataset.app ? send({t:"app", a:b.dataset.app})
+  const fire = () => b.dataset.slot ? pressApp(+b.dataset.slot)
                    : b.dataset.act ? send({t:b.dataset.act}) : send({t:"key", c:+b.dataset.k});
   const stop = () => { clearTimeout(t1); clearInterval(t2); t1 = t2 = undefined; };
   stopRepeats.add(stop);
-  b.addEventListener("pointerdown", e => { if (b.disabled) return; e.preventDefault(); stop(); fire();
+  b.addEventListener("pointerdown", e => { if (e.button) return; e.preventDefault(); stop(); fire();
     if (b.hasAttribute("data-rep")) t1 = setTimeout(() => t2 = setInterval(fire, 110), 420); });
   ["pointerup", "pointerleave", "pointercancel"].forEach(ev => b.addEventListener(ev, stop));
-});
+}
+
+// ---- the remotes: rows of keys, drawn by drawRemote(). Which Fire TV has which remote, and which
+// keys each has, comes from HA-Firemote (GPL-3.0); "full" is a TCL Fire TV's.
+const KEY = {   // name: [key code, or a message, title, icon, repeats while held]
+  power: [26, "Power (same as the remote's button)", "power"], mute: [164, "Mute", "mute"], input: [178, "Input", "input"],
+  menu: [82, "Menu", "menu"], back: [4, "Back", "back"], home: [3, "Home", "home"], quick: [176, "Quick settings", "gear"],
+  tv: [170, "Live TV", "tv"], recents: [187, "Recent apps", "recents"], rew: [89, "Rewind", "rew", 1], pp: [85, "Play / pause", "pp"],
+  ff: [90, "Fast forward", "ff", 1], volup: [24, "Volume up", "plus", 1], voldn: [25, "Volume down", "minus", 1],
+  chup: [166, "Channel up", "up", 1], chdn: [167, "Channel down", "down", 1],
+  up: [19, "Up", "up", 1], down: [20, "Down", "down", 1], left: [21, "Left", "left", 1], right: [22, "Right", "right", 1],
+  search: ["search", "Opens Fire TV search", "search"],
+  mic: ["search", "Opens Fire TV search. (Alexa only listens to the real remote\u2019s mic, or say \u201cAlexa\u201d to the TV.)", "mic"],
+};
+const SMALL = [["ring"], ["back", "home", "menu"], ["rew", "pp", "ff"]], VOLUME = ["mute", "vol"];
+const REMOTES = {   // name: [what it is called, its rows]; a number is an app button
+  basic: ["Basic", [["", "search", ""], ...SMALL]],
+  simple: ["Simple", [["power", "search"], ...SMALL, VOLUME]],
+  apps: ["Simple with apps", [["power", "tv", "search"], ...SMALL, VOLUME, [0, 1], [2, 3]]],
+  pro: ["Pro", [["power", "search"], ...SMALL, ["VOL", ["tv", "input"], "CH"], ["mute", "quick", "recents"], [0, 1], [2, 3]]],
+  full: ["TCL TV", [["mute", "power"], ["input", "menu"], ["ring"], ["back", "", "home"], ["^mic"], ["^quick", "", "tv"],
+    ["VOL", [4, 0], "CH"], ["rew", "pp", "ff"], [1, 2, 3]]],
+};
+const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ""}</svg>`;
+// The app buttons: {p: package, l: name, i: icon}, or null for an empty one. Their first apps can be changed.
+const KNOWN_APPS = {   // with a label of their own; alt: the same app's other package
+  "com.amazon.firebat": { l: "Prime Video", h: '<span class="pv">prime<small>video</small></span>', alt: "com.amazon.avod" },
+  "com.netflix.ninja": { l: "Netflix", h: '<span class="nf">NETFLIX</span>' },
+  "com.disney.disneyplus": { l: "Disney+", h: '<span class="ds">Disney+</span>' },
+  "com.amazon.firetv.youtube": { l: "YouTube", h: '<span class="yt">YouTube</span>' },
+};
+let slots = Object.keys(KNOWN_APPS).map(p => ({ p, l: KNOWN_APPS[p].l })).concat(null), onTv = null, fits = localStorage.getItem("remoteFits") || "";
+try { const x = JSON.parse(localStorage.getItem("appButtons")); if (Array.isArray(x) && x.length === slots.length) slots = x; } catch (e) {}
+const slotPkg = a => onTv && !onTv.has(a.p) && KNOWN_APPS[a.p] && onTv.has(KNOWN_APPS[a.p].alt) ? KNOWN_APPS[a.p].alt : a.p;
+const remoteName = () => { const r = localStorage.getItem("remote"); return r in REMOTES ? r : fits in REMOTES ? fits : "full"; };
+function pressApp(n) {   // an empty button, or an app this TV doesn't have: choose one
+  const a = slots[n];
+  if (a && !(onTv && !onTv.has(slotPkg(a)))) send({t:"launch", p: slotPkg(a)}); else pickApp(n);
+}
+function remoteHtml(name, live = true) {
+  const b = (n, cls = "k", face) => { const [k, title, ic, rep] = KEY[n];
+    return `<button class="${cls}" title="${title}"${live ? (typeof k === "string" ? ` data-act="${k}"` : ` data-k="${k}"`) + (rep ? " data-rep" : "") : ' tabindex="-1"'}>${face || icon(ic)}</button>`; };
+  const pill = (label, up, dn, dots) => `<div class="rocker"><span class="lbl">${label}</span><div class="pill">${b(up, "")}<span class="dots">${dots}</span>${b(dn, "")}</div></div>`;
+  const app = (n, size) => { const a = slots[n], at = live ? ` data-slot="${n}"` : ' tabindex="-1"', gone = a && onTv && !onTv.has(slotPkg(a));
+    if (!a) return `<button class="k app empty ${size}" title="Choose an app for this button"${at}>${icon("plus")}</button>`;
+    const face = KNOWN_APPS[a.p] ? KNOWN_APPS[a.p].h : a.i && size !== "wide" ? `<img alt="" src="data:image/png;base64,${escHtml(a.i)}">` : `<b>${escHtml(a.l)}</b>`;
+    return `<button class="k app ${size}${gone ? " none" : ""}" title="${escHtml(a.l)}${gone ? " (not on this TV: click to choose another app)" : ", right-click to change"}"${at}>${face}</button>`; };
+  const key = (k, row) => typeof k === "number" ? app(k, row.length === 2 ? "wide" : row.length === 3 ? "big" : "")
+    : Array.isArray(k) ? `<div class="mid" style="padding-top:15px">${k.map(x => typeof x === "number" ? app(x, "") : b(x)).join("")}</div>`
+    : !k ? '<span class="gap"></span>' : k === "VOL" ? pill("VOL", "volup", "voldn", "&bull;<br>&bull; &bull;") : k === "CH" ? pill("CH", "chup", "chdn", "&bull; &bull;")
+    : k === "vol" ? `<div class="vol">${b("voldn", "")}<span>VOL</span>${b("volup", "")}</div>`
+    : k === "ring" ? `<div class="ring">${b("up", "u")}${b("down", "d")}${b("left", "l")}${b("right", "r")}<button class="ok" title="OK"${live ? ' data-k="23"' : ' tabindex="-1"'}>OK</button></div>`
+    : b(k, k === "power" ? "k power" : k === "mic" || k === "search" ? "k mic" : "k");
+  return `<div class="body">` + REMOTES[name][1].map(row => {
+    const up = String(row[0]).startsWith("^");   // ^: this row reaches up into the one above
+    const r = up ? [row[0].slice(1), ...row.slice(1)] : row;
+    if (r[0] === "ring") return key("ring", r);
+    return `<div class="row${r.length === 1 ? " c" : ""}"${up ? ' style="margin-top:-30px"' : ""}>${r.map(k => key(k, r)).join("")}</div>`; }).join("") + `</div>`;
+}
+let drawn = "";
+function drawRemote() {
+  const html = remoteHtml(remoteName());
+  if (html === drawn) return;
+  drawn = html; stopAllRepeats(); stopRepeats.clear();
+  $("body").innerHTML = html;
+  $("body").querySelectorAll("[data-k], [data-act], [data-slot]").forEach(bindKey);
+  $("body").querySelectorAll("[data-slot]").forEach(b => b.oncontextmenu = e => { e.preventDefault(); pickApp(+b.dataset.slot); });
+  fitRemote();
+}
+// Choosing an app for button n: in the Apps tab, where a click then sets it instead of opening it.
+let picking = null;
+function pickApp(n) { openMore(); showPane("apps"); picking = n; $("pickbar").hidden = false; $("pickno").textContent = slots[n] ? "Leave empty" : "Cancel"; renderApps(); }
+function setApp(a) {
+  slots[picking] = a && { p: a.p, l: a.l, i: a.i }; localStorage.setItem("appButtons", JSON.stringify(slots));
+  closeMore(); drawRemote(); }
+$("pickno").onclick = () => setApp(null);
+bindKey($("sleepbtn")); drawRemote();
+new ResizeObserver(fitRemote).observe($("remote"));
 window.addEventListener("blur", stopAllRepeats);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) stopAllRepeats();
@@ -6267,10 +6361,11 @@ $("sleepbtn").addEventListener("pointerdown", () => { if ($("sleepbtn").dataset.
 // ---- "More" panel over the remote: every app, inputs, TV status and actions
 let allApps = null, fgPkg = "", fgPart = false, pane = "apps", healthTimer = 0, rebootTimer = 0;
 function openMore() { $("more").classList.add("open"); showPane(pane); }
-function closeMore() { closeAppMenu(); $("more").classList.remove("open"); document.body.classList.remove("widepanel");
+function closeMore() { picking = null; $("pickbar").hidden = true; closeAppMenu(); $("more").classList.remove("open"); document.body.classList.remove("widepanel");
   clearInterval(healthTimer); disarmReboot(); cv.focus(); }
 function showPane(p) {
   pane = p; clearInterval(healthTimer); disarmReboot();
+  picking = null; $("pickbar").hidden = true;
   document.querySelectorAll("#mtabs button").forEach(b => b.classList.toggle("on", b.dataset.p === p));
   document.querySelectorAll("#more .pane").forEach(el => el.classList.toggle("on", el.id === "p-" + p));
   document.body.classList.toggle("widepanel", p === "script" || p === "tv");
@@ -6285,13 +6380,14 @@ document.querySelectorAll("#mtabs button").forEach(b => b.onclick = () => showPa
 function renderApps() {
   if (!allApps) return;
   const q = $("appq").value.trim().toLowerCase(), shown = allApps.filter(a => !q || a.l.toLowerCase().includes(q));
+  const pick = picking !== null;   // (only apps can be chosen)
   let sys = 0;
   renderRecent();
   document.querySelectorAll(".sysitem").forEach(b => {
-    b.hidden = !!q && !(b.textContent + " " + b.title).toLowerCase().includes(q); sys += !b.hidden; });
+    b.hidden = pick || !!q && !(b.textContent + " " + b.title).toLowerCase().includes(q); sys += !b.hidden; });
   $("syslist").classList.toggle("none", !sys);
   // While searching, the inputs (not searched) step aside and the headings show only what matched.
-  $("h-inputs").hidden = $("sources").hidden = !!q;
+  $("h-inputs").hidden = $("sources").hidden = !!q || pick;
   $("h-system").hidden = !sys;
   $("h-apps").hidden = !shown.length;
   if (!shown.length) { $("applist").innerHTML = sys ? "" : '<div class="note">No app matches</div>'; return; }
@@ -6306,7 +6402,7 @@ function noteRecent(p) {
   localStorage.setItem("ftvRecent", JSON.stringify(recent)); renderRecent(); }
 function renderRecent() {
   const list = recent.map(p => (allApps || []).find(a => a.p === p)).filter(Boolean).slice(0, 3);
-  $("h-recent").hidden = $("recentlist").hidden = !list.length || !!$("appq").value.trim();
+  $("h-recent").hidden = $("recentlist").hidden = !list.length || picking !== null || !!$("appq").value.trim();
   $("recentlist").replaceChildren(...list.map(appTile)); }
 function appTile(a) {
     const b = document.createElement("button"), name = document.createElement("span");
@@ -6315,8 +6411,8 @@ function appTile(a) {
     else { pic = document.createElement("div"); pic.className = "ph"; pic.textContent = a.l.slice(0, 1); }
     b.className = "appitem"; b.title = a.u ? a.l + " \u00b7 right-click to uninstall" : a.l;
     name.textContent = a.l; b.append(pic, name);
-    b.onclick = () => { send({t:"launch", p:a.p}); closeMore(); };
-    b.oncontextmenu = e => { e.preventDefault(); appMenu(a, e); };
+    b.onclick = () => { if (picking !== null) { setApp(a); return; } send({t:"launch", p:a.p}); closeMore(); };
+    b.oncontextmenu = e => { e.preventDefault(); if (picking === null) appMenu(a, e); };
     return b; }
 $("appq").addEventListener("input", renderApps);
 

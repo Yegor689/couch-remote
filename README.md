@@ -5,6 +5,7 @@ A Mac remote with live picture for Fire TV. You see the TV in a window, click on
 - **Live picture**, about 17 frames a second at 1080p, 35 at 720p and 45 at 540p (measured on a TCL Fire TV while scrolling)
 - **Click what you see**, also on Fire TV's own screens, which don't take touches
 - **Type and paste** from the Mac, even on the Home screen's search
+- **Five remotes** to choose from, from a stick's to a TV's, with app buttons you can change
 - **Sound** on the TV, on the Mac, or on both
 - **Apps and inputs**: open, close and uninstall apps, switch HDMI inputs
 - **System X-Ray**: what the picture, processor, memory and network are doing
@@ -43,6 +44,10 @@ The app then guides you through the rest:
 3. **Finding the TV** on your network.
 4. **Allowing this Mac**. The TV asks once.
 
+The remote that suits your Fire TV is picked for you. **Remote** in the settings changes it, and a right-click on an app button puts another app there:
+
+![The five remotes](docs/remotes.png)
+
 To use it away from home, click **Tailscale** in the settings. That downloads Tailscale for the Mac, installs it on the TV, and connects the two. You sign in to Tailscale yourself.
 
 To update, run `git pull` and `./install` again. To remove everything, run `./uninstall`.
@@ -52,7 +57,7 @@ To update, run `git pull` and `./install` again. To remove everything, run `./un
 - **Copy-protected video stays black** in the window, for example Prime Video, live TV and AirPlay. The remote's buttons still work.
 - **ADB debugging** lets any computer you allow control the TV. Only choose Allow for your own, and turn it off if you stop using this.
 - **The TV does some work** to send its picture. That stops when the window is hidden, and the connection ends 30 seconds after you close it.
-- **Channel, input and TCL buttons** are for TVs. On a stick some do nothing.
+- **Channel, input and Live TV buttons** are for TVs. On a stick some do nothing.
 - A small server runs in the background from login. It only listens on your Mac, and only answers the app.
 
 ## Scripts from Terminal
@@ -69,6 +74,6 @@ To update, run `git pull` and `./install` again. To remove everything, run `./un
 
 ## License
 
-[GPL-3.0](LICENSE). It includes [scrcpy](https://github.com/Genymobile/scrcpy)'s server and an encoder built with [x264](https://www.videolan.org/developers/x264.html); see [NOTICE.md](NOTICE.md).
+[GPL-3.0](LICENSE). It includes [scrcpy](https://github.com/Genymobile/scrcpy)'s server and an encoder built with [x264](https://www.videolan.org/developers/x264.html), and what it knows about Amazon's remotes comes from [HA-Firemote](https://github.com/PRProd/HA-Firemote); see [NOTICE.md](NOTICE.md).
 
 This is an independent project. It isn't made or endorsed by Amazon, TCL or Tailscale. Fire TV is a trademark of Amazon.
