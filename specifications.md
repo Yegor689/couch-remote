@@ -438,10 +438,13 @@ So nothing is gained by giving the 64-bit one to a TV with 32-bit programs, and 
 - That emulator only runs 64-bit programs. With `ftvr-x264-64` all three sizes came from x264 there, without a fallback. When x264 can't start at all, the session goes on with Android's encoder, and the picture comes about a second later (seen there with the 32-bit one).
 - The helper's output is read line by line, and lines that aren't JSON answers are skipped (noted in the journal as `helper`): some graphics drivers print there too, which used to turn sharp stills off.
 
+- On the TCL TV, 2026-12-23 (the Mac was already allowed there, so the TV didn't ask): found in 4.0 s, connected in 0.6 s, `full` picked, 29 apps listed, picture from x264, an app button set and its app opened, a click in Settings by script.
+
 ### The remotes (`test_setup.py`, `wake_key_tests`)
 
 - Known sticks and Cubes go by model code. Anything else with an HDMI input is a TV: TCL's gets `full`, another maker's `pro`. An unknown stick gets `simple`. A remote the user has chosen always stays.
 - Every remote has the arrows, OK, Back, Home and Menu, and no key twice. The small ones in the choice are drawings: their keys send nothing.
+- The Appstore on Fire OS 14 opens inside the Home app: the app in front stays Home, also when it is opened with `am start`.
 - An app button starts only what is installed. Installing or uninstalling an app updates the buttons at once (`set_installed`), without connecting again. Prime Video is `com.amazon.firebat` or `com.amazon.avod`, whichever the TV has.
 - The 4K sticks of 2023 use 300 for Live TV and 307 for Recent apps, the third Cube 297 and 304 (from HA-Firemote; not tried on one).
 - Read from the TCL TV: four HDMI entries, listed twice, and TCL in the fingerprint, so it gets `full`. The Android TV 14 emulator has none and gets `simple`; there an app button was set and opened its app.
