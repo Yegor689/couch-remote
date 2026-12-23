@@ -33,7 +33,7 @@ Everything runs over ADB, home network or Tailscale. Nothing is installed on the
 | `helper/Xray.java` | The `xray` reading (display, processor, memory, network) for the page's System X-Ray; `app_process / Xray N` prints N readings on its own, without UiAutomation. |
 | `helper/FtvrVideo.java` | The picture: mirrors the screen and passes it to `ftvr-x264`. Speaks scrcpy's socket protocol, so the server reads it like scrcpy's video. |
 | `helper/encoder/` | `ftvr-x264.c`, the x264 encoder program (**GPL**, as x264 is: `COPYING`), and its `build.sh`. |
-| `ftvr-x264` | That program, built (32-bit ARM, static). Pushed to `/data/local/tmp/ftvr-x264`. |
+| `ftvr-x264`, `ftvr-x264-64` | That program, built (static): for 32-bit and for 64-bit ARM. The one that fits the TV is pushed to `/data/local/tmp/ftvr-x264`. |
 | `helper/stubs/` | Names of the Android classes FtvrVideo uses, only for compiling. |
 | `ftvr-helper.jar` | The helper classes, dexed. Pushed to `/data/local/tmp/ftvr-helper.jar` each session. |
 | `scrcpy-server-v5.1` | Upstream scrcpy server, pushed to `/data/local/tmp/firetv-remote-server.jar`. |
@@ -415,6 +415,15 @@ The same with Android's encoder (the fallback), `dev/measure all`, 2026-12-22, t
 | Connecting | ~2 s | server log, from start to "connected" |
 | Typing `hello` from Home | ~1.5 s | `ftv 'type "hello"'` timing |
 
+The two encoders on this TV, 2026-12-23, two runs each (a program that feeds them the same drawn, scrolling screen; a kernel that is 64-bit runs both). The video is the same, byte for byte:
+
+| | 1080p | 720p | 540p |
+|---|---|---|---|
+| 32-bit: time, processor time a picture | 22.2, 47.1 ms | 9.8, 20.4 ms | 6.2, 13.2 ms |
+| 64-bit | 21.0, 45.4 ms | 9.6, 19.6 ms | 6.2, 12.7 ms |
+
+So nothing is gained by giving the 64-bit one to a TV with 32-bit programs, and `getprop ro.product.cpu.abilist` decides: `arm64` gets it, everything else the 32-bit one (`copy_tests`).
+
 ### Guided setup (`test_setup.py`)
 
 - With no address saved, or no adb on the Mac, the server doesn't try to connect: the page opens the setup by itself (`away: setup`), and a script says that no TV is set up. While the setup is open no key reaches the TV; Esc and the cross close it only once a TV is saved.
@@ -426,7 +435,7 @@ The same with Android's encoder (the fallback), `dev/measure all`, 2026-12-22, t
 - **Tailscale** has no address at first; its route button has no dot then, and opens its setup. The Mac's installer is opened only when Tailscale's signature on it is right. On the TV, Tailscale's own APK is installed over ADB (it isn't in Amazon's store any more; Fire OS 5 and 6 are refused before the download). Signing in on both is the user's part. While the page shows this, it looks every 3 s; once both are on and the TV answers over Tailscale, its address is saved by itself.
 - While the TV asks, **Ask again** starts over: a declined question doesn't come back by itself, and ADB says "unauthorized" either way.
 - Checked on Google's Android TV 14 emulator (a locked `user` build, with a new ADB key): the ADB download, the TV's real "Allow" question, connecting within 3 s of Allow, and Tailscale's APK installed and opened from the setup (12 s). Also the signature of Tailscale's real Mac installer, and a search on a real network. Not yet: signing in to Tailscale on both and the address that follows, and all of it on a Fire TV that never saw this app.
-- That emulator has no 32-bit programs, so `ftvr-x264` can't start there: the session goes on with Android's encoder, and the picture comes about a second later.
+- That emulator only runs 64-bit programs. With `ftvr-x264-64` all three sizes came from x264 there, without a fallback. When x264 can't start at all, the session goes on with Android's encoder, and the picture comes about a second later (seen there with the 32-bit one).
 - The helper's output is read line by line, and lines that aren't JSON answers are skipped (noted in the journal as `helper`): some graphics drivers print there too, which used to turn sharp stills off.
 
 ### The remotes (`test_setup.py`, `wake_key_tests`)

@@ -63,7 +63,8 @@ DEVICE_HELPER = "/data/local/tmp/ftvr-helper.jar"
 # The picture's own encoder, x264 (source in helper/encoder, started by helper/FtvrVideo.java):
 # several times faster on this TV than Android's. Optional: without it, or when it can't start,
 # scrcpy sends the picture with Android's encoder.
-ENCODER = os.path.join(HERE, "ftvr-x264")
+ENCODER = os.path.join(HERE, "ftvr-x264")        # for 32-bit TVs
+ENCODER64 = os.path.join(HERE, "ftvr-x264-64")   # for TVs with 64-bit programs
 DEVICE_ENCODER = "/data/local/tmp/ftvr-x264"
 FAST_SOON, FAST_ENDS = 10.0, 3   # this many pictures in a row ending this soon: no more x264
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -999,7 +1000,9 @@ class Device:
         chosen, via = self.stream_options(), self.via
         await self.pick_route()
         # Copy our files to the TV, unless it has them already.
-        _, there = await self.adb.shell(f"md5sum {DEVICE_JAR} {DEVICE_HELPER} {DEVICE_ENCODER} 2>/dev/null", timeout=20)
+        _, there = await self.adb.shell(f"md5sum {DEVICE_JAR} {DEVICE_HELPER} {DEVICE_ENCODER} 2>/dev/null; "
+                                        "getprop ro.product.cpu.abilist", timeout=20)
+        encoder = ENCODER64 if "arm64" in there else ENCODER
         if file_md5(SERVER_JAR) not in there:
             rc, out = await self.adb.run("push", SERVER_JAR, DEVICE_JAR, timeout=60)
             if rc != 0:
@@ -1008,9 +1011,9 @@ class Device:
             rc, out = await self.adb.run("push", HELPER_JAR, DEVICE_HELPER, timeout=60)
             self.reader.available = rc == 0
         # (tried anew in every session, unless it keeps breaking off)
-        fast = self.reader.available and os.path.exists(ENCODER) and self.fast_ends < FAST_ENDS
-        if fast and file_md5(ENCODER) not in there:
-            rc, out = await self.adb.run("push", ENCODER, DEVICE_ENCODER, timeout=60)
+        fast = self.reader.available and os.path.exists(encoder) and self.fast_ends < FAST_ENDS
+        if fast and file_md5(encoder) not in there:
+            rc, out = await self.adb.run("push", encoder, DEVICE_ENCODER, timeout=60)
             if rc == 0:
                 rc, out = await self.adb.shell(f"chmod 755 {DEVICE_ENCODER}", timeout=20)
             fast = rc == 0
