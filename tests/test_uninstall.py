@@ -115,6 +115,22 @@ async def main():
     await d.load_apps()
     check("an app updated: icons drawn again", calls == ["check", "draw"], calls)
 
+    # The remote's app buttons follow what is installed, without connecting again.
+    last = lambda: [m["installed"] for m in d.hub.sent if m.get("t") == "apps"][-1:]  # noqa: E731
+    d.hub.sent.clear()
+    await d.load_apps()
+    check("nothing came or went: the buttons aren't told again", last() == [], last())
+    check_out[0] = check_out[0].replace("@@off", "package:new.app versionCode:7\n@@off")
+    await d.load_apps()
+    check("a new app: the buttons know", last() == [["app.lawnchair", "new.app"]], last())
+
+    async def gone(*a, **k):
+        return 0, "Success\n"
+    d.adb.run = gone
+    await d.uninstall("app.lawnchair")
+    check("uninstalled: the buttons know, and it can't be started", last() == [["new.app"]]
+          and "app.lawnchair" not in d.installed, last())
+
     # Asking for the list while a refresh runs (a second page): the known list comes at once.
     d.hub.sent.clear()
     d.more = lambda kind, fn: None      # as if the refresh were already running (this one starts none)
