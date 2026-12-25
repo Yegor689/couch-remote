@@ -38,7 +38,7 @@ Everything runs over ADB, home network or Tailscale. Nothing is installed on the
 | `ftvr-helper.jar` | The helper classes, dexed. Pushed to `/data/local/tmp/ftvr-helper.jar` each session. |
 | `scrcpy-server-v5.1` | Upstream scrcpy server, pushed to `/data/local/tmp/firetv-remote-server.jar`. |
 | `macapp/` | Native Mac app: `main.swift` (WKWebView window), `Info.plist`, `build.sh`, `make_icon.swift`, `AppIcon.icns`. |
-| `tests/test_*.py` | Unit tests: grid typing, the script language (`test_script_parser.py`, `test_script_v3.py`: saved scripts, `try`, Record), the Info parser (made-up sample data), input and picture (`test_input_gestures.py`: pointer, order of inputs, paste, closing, stopping the picture, the messages over it; the page parts run the real code in node), the journal (`test_journal.py`), the guided setup (`test_setup.py`, with a made-up adb), the demo (`test_demo.py`), and uninstalling. Run them all after any change to the server. |
+| `tests/` | Unit tests, one file per topic: clicks and keys, clicking with the arrows, typing on Search, apps and inputs, the screen's state, the picture, the connection to the TV, the web server, the page, scripts, the TV tab, the journal, the guided setup (with a made-up adb), the demo. `common.py`: what they share (`check`, a pretend TV connection, `run`); it points everything the server saves at a temporary folder, and the addresses in it are made up. `page_checks.js` runs the page's whole script on the stand-in browser `fake_page.js` (node). Run them all with `dev/check` after any change to the server. |
 | `dev/` | The test loop: `check`, `restart`, `tvshot`, `uishot` (+ `uishot.swift`), `log` (reads the journal), `measure` (smoothness and delay). See section 8. |
 | `.token` | Per-install secret; every HTTP/WS request needs `?t=<token>`. |
 | `install`, `uninstall` | See Runtime. `uninstall` also removes our files from the TV. |
@@ -83,7 +83,7 @@ The TV's own menus (side menu, Settings tiles, items not to press, `click` quirk
   - "TV + Mac" uses `audio_source=playback` with `audio_dup=true`.
   - "Mac only" uses playback without dup; the TV goes silent through the LOOP_BACK route.
   - Never use `audio_source=output`: it plays at the TV's own per-device volume, stuck at 20/100.
-- **HDMI inputs:** found with `dumpsys tv_input`. Switch with `am start -a android.intent.action.VIEW -d content://android.media.tv/passthrough/<urlencoded id>`.
+- **HDMI inputs:** found with `dumpsys tv_input`. Switch with the keys 243–246 (`KEYCODE_TV_INPUT_HDMI_1`–`4`), which open Fire OS's input player. Checked 2026-12-24: opening `content://android.media.tv/passthrough/<id>` ends in Live TV's settings, and the player itself (`PassthroughPlayerActivity`) needs Amazon's `TUNE_INPUT` permission. Seen with nothing plugged in; not yet tried with a device on the input.
 
 ## 4. Server structure (`firetv_remote.py`)
 
@@ -197,7 +197,7 @@ Binary frames: byte 0 is the kind, bytes 1–8 a big-endian u64 pts, then the pa
 | `click X Y VW` | `{found, label, focus, click}` for the item at (X, Y) in a picture VW wide. It moves the highlight there and checks it landed; then `focus:1, click:0` and the server presses OK, as the remote would (Fire OS lists ignore accessibility clicks while reporting them done). Only items that can't take the highlight get an accessibility click (`click:1`). |
 | `focus X Y VW` | The same without any click: it only moves the highlight (`focus:1` if it landed). Used by the script's `highlight`. |
 | `ime` | `{up:0}` with no on-screen keyboard; `{up:1, x, y, w}` with the centre of its action key (Next, Go, Search, Done, Send) in screen pixels of a screen `w` wide; `{up:1}` if none is found. Reads the keyboard's window, so the helper asks for `FLAG_RETRIEVE_INTERACTIVE_WINDOWS`. |
-| `pkg` | `{pkg, act, awake}`: `act` is the front activity's class (from `ActivityTaskManager.getFocusedRootTaskInfo`), needed because Fire TV's Settings screens share the launcher's package. |
+| `pkg` | `{pkg, act, awake}`: `act` is the front activity's class (from `ActivityTaskManager.getFocusedRootTaskInfo`), needed because Fire TV's Settings screens share the launcher's package. The app in front is asked for its window on a thread of its own and given 0.4 s; busy or frozen, `pkg` is the activity's package (`ap`). *TV*, 2026-12-24, with an app frozen in front (`am freeze`): was 5.1 s with every other question waiting, now nothing slow. |
 | `lit VW X Y …` | `{lit:[luma…]}` |
 | `shot [MAXW] [Q]` | `{img: base64 jpeg, w, h}` |
 | `xray` | `{w, h, hz, total, avail, pkg, app, rx, rssi, freq, ssid, cpu, idle, temp, hot, ms}` (`cpu`, `idle`: /proc/stat ticks; `temp`, `hot`: `IThermalService`, the CPU's °C and the thermal status), read the way Amazon's System X-Ray reads them: the display mode (`DisplayManagerGlobal` display 0), `ActivityManager.getMemoryInfo` (`total`, `avail` in kB), the front app's TotalPss (`app`, kB; `pkg` from the focused root task), rx bytes summed over `/proc/net/dev` without `lo`, and the WifiInfo line of `cmd wifi status`. Missing parts are left out; `rssi`/`freq`/`ssid` are absent on a wired link. X-Ray's per-app traffic ("Visible") and HDCP can't be read as the shell user (`getUidStats` returns −1; MediaDrm needs a package), so they are not offered. ~50–80 ms a reading. |
@@ -205,6 +205,7 @@ Binary frames: byte 0 is the kind, bytes 1–8 a big-endian u64 pts, then the pa
 | `quit` | The helper exits. |
 
 Notes:
+- The helper connects with `FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES` (`connect`): without it Android turns every other accessibility service off while it runs (TalkBack, or one that belongs to another launcher). The platform's `UiAutomationShellWrapper` can't pass the flag on this Android, so its `connect()` is done by hand; if that fails, the plain one is used. (`uiautomator dump`, the fallback, still turns them off for its second or two.)
 - The accessibility cache is cleared before every read, because Fire OS's launcher leaves it stale.
 - `FtvrApps` usage: `CLASSPATH=/data/local/tmp/ftvr-helper.jar app_process / FtvrApps 96` prints `{"p","l","i"}` lines.
 
@@ -261,7 +262,7 @@ The parser is `parse_script()`. There are two descriptions to keep in step: `SCR
   - `ftv '…'`, `ftv file.ftv`, or `… | ftv -`. Exit codes: 0 done, 1 error, 2 no server, 130 stopped, 141 output closed (for example `| head`; the script stops too).
   - In the page: More → Script, then Run or ⌘↩. The script is saved in localStorage, and progress from `ftv` runs shows there too. The **Syntax guide** button swaps the editor for the guide (`#p-script.guide`).
   - A script connects to the TV if no page is open, then reads the foreground once before its first step.
-- **Adding a command:** parse it in `parse_script.command()` to a `("do", line, name, args)` tuple (use `script_kw()` for keywords, `condition()` for anything that takes a condition), carry it out in `Script.do()` (preferably by sending an `on_message` dict), add a line to `SCRIPT_HELP` and a row to the page's `#guide`, and add good and bad cases to `tests/test_script_parser.py`.
+- **Adding a command:** parse it in `parse_script.command()` to a `("do", line, name, args)` tuple (use `script_kw()` for keywords, `condition()` for anything that takes a condition), carry it out in `Script.do()` (preferably by sending an `on_message` dict), add a line to `SCRIPT_HELP` and a row to the page's `#guide`, and add good and bad cases to `tests/test_script.py` (`EVERY_COMMAND`, `language_tests`).
 
 ## 7. The page
 
@@ -312,7 +313,7 @@ The parser is `parse_script()`. There are two descriptions to keep in step: `SCR
 
 What the remote must do, as rules. Each rule names the test that checks it (`dev/check` runs them all, ~7 s); figures marked *TV* were measured on the TV and are re-checked as described at the end. A change that breaks a rule needs the rule changed here first.
 
-### Pointer, wheel and keys (`test_input_gestures.py`)
+### Pointer, wheel and keys (`test_clicks.py`, `test_arrows.py`, `test_page.py`)
 
 - A click is a touch tap in apps and arrow presses plus OK on Fire OS's own screens (`DPAD_PREFIXES`). There is no setting for it.
 - A quick click stays a click. A held press is a long press in a touch app, and stays a click on Fire OS. A long press followed by a move drags. A plain drag is a swipe.
@@ -324,6 +325,22 @@ What the remote must do, as rules. Each rule names the test that checks it (`dev
 - Close never force-stops a part of the TV (`close_tests`).
 - A size, delay, sound or route picked while connecting is applied as soon as the connection is up (`stream_options`, `options_tests`).
 - Enter asks the helper for the on-screen keyboard: with it up, Enter taps its action key (Next, Go, Search…; scaled to the video); without a keyboard, without an action key, or without the helper, Enter is OK.
+- Without the helper a click works out the way and walks it with the arrows (`arrow_tests`): it follows the item if the list scrolls, presses OK only once the highlight is on it, and gives up with a message after six tries. Not solved: if the item itself is no longer on screen, the one now under the click is taken.
+
+### The server's front door and the page (`test_web.py`, `test_page.py`)
+- The server listens on 127.0.0.1 only. Every address of it needs the token and this Mac's own host name; the live connection also needs the page's own origin. Anything else gets 403, runs nothing and is told nothing (`stranger_tests` fails if an address is added without being tried there).
+- Broken requests and messages end or are skipped without harm to the next one; a message over 1 MB ends that connection. A page that falls behind gets no frames until the next key frame.
+- `ftv`: hanging up (Ctrl-C) stops the script.
+- The page and the server know the same messages, both ways (`contract_tests`).
+- Restart takes two clicks, and closing the panel forgets the first. Uninstall asks, with Cancel ready for Enter; protected and built-in apps have no Uninstall button.
+- Names, numbers and addresses that identify the TV or the home are covered until clicked, can't be found by searching for them, and are never stored by the page (only a hash).
+- App names and script output are shown as text, never as part of the page.
+- What is typed in the script box is kept when another script is picked, the page closes or saving fails.
+- A held remote button stops when the window loses the focus.
+
+### The connection (`test_connection.py`)
+- The first way that answers and that adb reports as exactly `device` is used, the preferred one first; the other is disconnected. A lost connection is tried again after 2 s, a changed setting at once, and with nobody watching not until a page opens.
+- Tidying up after a session never fails, also when every adb step times out.
 
 ### Typing on Fire TV Search (`test_grid_typing.py`)
 
@@ -333,9 +350,9 @@ What the remote must do, as rules. Each rule names the test that checks it (`dev
 - Typing elsewhere opens Search once (and says so if no keyboard shows); a focused text box gets the text directly. From Home, Search opens without a Home press or screen reads (one Down onto the letters); from elsewhere Home is pressed first.
 - A character the grid lacks is skipped with a message; the rest is typed. Backspace off the Search page is a plain Delete key. An arrow key or a click forgets the known highlight; Backspace keeps it.
 
-### Script language (`test_script_parser.py`, `script_tests`)
+### Script language (`test_script.py`)
 
-- Saved scripts, `try`, `scroll to`, `and`/`or`/`else if`, error hints and Record are checked by `test_script_v3.py`.
+- Typed text goes to the TV in parts of 300 characters; `tap` and `swipe` are one finger, down, along and up; `screenshot` never overwrites a file; a stopped or failed script lets the TV go again (`command_tests`).
 - In the Script tab nothing typed is lost: unsaved edits are kept per script (localStorage `ftvDrafts`), marked "(edited)". Replacing another script and deleting ask for a second click. Record adds to the end of the script and closes the More panel; "Recording: stop" in the bar ends it.
 
 - Every command in the reference parses; each mistake (unknown command, `down 0`, a missing `end`, `hold ok 11s`, removed words like `center` or `see`, …) is an error with a line number.
@@ -343,7 +360,7 @@ What the remote must do, as rules. Each rule names the test that checks it (`dev
 - Text matches the whole text, then its start, then the start of a later word (`script_rank` 0/1/2); never the middle of a word. `screen "Settings"` does not match Quick settings.
 - `click "TEXT"` waits up to 5 s for the text (or the time given); `highlight` moves without OK and says when the highlight did not move. `if focused` looks only at the highlighted item. `repeat until` stops as soon as its condition holds and gives up after 100 rounds with an error. `stop` ends the script as done. Script `enter` acts like the Mac's Enter. `look`'s first line tells whether the keyboard is up.
 
-### Apps, System buttons and uninstalling (`test_uninstall.py`, `system_tests`)
+### Apps, System buttons and uninstalling (`test_apps.py`)
 
 - The app list marks apps the user installed; only those can be uninstalled. Built-in apps are refused, and Tailscale, Aurora Store and the Appstore are protected over either route. A failed uninstall shows the reason and keeps the app listed; a successful one removes it from every page's list.
 - A second page asking for the list gets the known one at once.
@@ -367,7 +384,7 @@ What the remote must do, as rules. Each rule names the test that checks it (`dev
 - Status comes from the helper's `health` reading in the same form as the shell parser's.
 - The build date shows short (`Sep 6, 2026`); a click shows it in full.
 
-### Video, X-Ray and the bar (`test_input_gestures.py`)
+### Video, X-Ray and the bar (`test_picture.py`, `test_screen.py`)
 
 - x264 sends the picture whenever it can: no frame cap at any size, Shorten delay hidden (it does nothing then), and the captions are `QNOTE_FAST`. When it ends before its first frame, the picture comes from Android's encoder in the same session; when it ends later, the app reconnects; when that happens within `FAST_SOON`=10 s, `FAST_ENDS`=3 times in a row, Android's encoder is used until the server restarts. `LagGuard` only measures it and never asks for a key frame: there is no queue on the TV to drop, and a key frame is the largest one for a slow network (`pause_tests`). A missing or changed `ftvr-x264` is copied like the other files (`copy_tests`).
 - Frame caps (Android's encoder only): 1080p 5, 720p 15, 540p 25 with Shorten delay on; off, 720p and 540p are uncapped. 1080p keeps its cap either way, so switching there does not restart the stream; elsewhere it does. The choice is saved and sent to every page.

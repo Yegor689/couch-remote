@@ -45,6 +45,30 @@ public final class FtvrHelper {
     private static Class<?> rectClass;
     private static Field fLeft, fTop, fRight, fBottom;
 
+    /**
+     * What the wrapper's connect() does, but with FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES (1):
+     * without it Android turns every other accessibility service off while this runs (TalkBack,
+     * or the one of another launcher). The wrapper has no way to pass it on this Android.
+     */
+    private static void connect(Class<?> wrapperClass, Object wrapper) throws Exception {
+        Field thread = wrapperClass.getDeclaredField("mHandlerThread");
+        Field held = wrapperClass.getDeclaredField("mUiAutomation");
+        thread.setAccessible(true);
+        held.setAccessible(true);
+        Class<?> automation = Class.forName("android.app.UiAutomation");
+        Class<?> looper = Class.forName("android.os.Looper");
+        java.lang.reflect.Constructor<?> make = automation.getDeclaredConstructor(looper,
+                Class.forName("android.app.IUiAutomationConnection"));
+        Method connect = automation.getMethod("connect", int.class);
+        Object link = Class.forName("android.app.UiAutomationConnection").getDeclaredConstructor().newInstance();
+        Object handlerThread = thread.get(wrapper);
+        make.setAccessible(true);
+        ((Thread) handlerThread).start();
+        Object ui = make.newInstance(handlerThread.getClass().getMethod("getLooper").invoke(handlerThread), link);
+        connect.invoke(ui, 1);
+        held.set(wrapper, ui);
+    }
+
     public static void main(String[] args) throws Exception {
         PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), false, "UTF-8");
         Object wrapper;
@@ -52,7 +76,12 @@ public final class FtvrHelper {
         try {
             wrapperClass = Class.forName("com.android.uiautomator.core.UiAutomationShellWrapper");
             wrapper = wrapperClass.getConstructor().newInstance();
-            wrapperClass.getMethod("connect").invoke(wrapper);
+            try {
+                connect(wrapperClass, wrapper);
+            } catch (ReflectiveOperationException other) {   // another Android: the plain way
+                wrapper = wrapperClass.getConstructor().newInstance();
+                wrapperClass.getMethod("connect").invoke(wrapper);
+            }
             try {
                 wrapperClass.getMethod("setCompressedLayoutHierarchy", boolean.class).invoke(wrapper, true);
             } catch (NoSuchMethodException ignored) {
@@ -276,18 +305,53 @@ public final class FtvrHelper {
         return sb.append("],\"ms\":").append((System.nanoTime() - start) / 1000000).append('}').toString();
     }
 
+    private static final long BUSY = 400;   // ms: an app that is starting can take seconds to answer
+    private static final java.util.concurrent.ExecutorService asker =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "front");
+                t.setDaemon(true);
+                return t;
+            });
+    private static java.util.concurrent.Future<String> asked;
+
+    /** The package of the window in front, from the app itself; null: it is too busy to say. */
+    private static String window() throws Exception {
+        if (asked == null || asked.isDone()) {   // (never more than one question under way)
+            asked = asker.submit(() -> {
+                for (int i = 0; i < 20; i++) {
+                    if (mClearCache != null) {
+                        mClearCache.invoke(uiAutomation);
+                    }
+                    Object root = mRoot.invoke(uiAutomation);
+                    if (root != null) {
+                        return str(mPkg.invoke(root));
+                    }
+                    Thread.sleep(25);
+                }
+                return "";
+            });
+        }
+        try {
+            String p = asked.get(BUSY, java.util.concurrent.TimeUnit.MILLISECONDS);
+            asked = null;
+            return p;
+        } catch (java.util.concurrent.TimeoutException busy) {
+            return null;
+        }
+    }
+
     /**
      * Package of the app in front: one lookup, no tree walk. Also says whether the TV
-     * is awake (false while it sleeps; null if unknown).
+     * is awake (false while it sleeps; null if unknown). When the app is too busy to answer,
+     * Android's own word for it (the activity in front) does, so other questions needn't wait.
      */
     private static String pkg() throws Exception {
         Boolean on = awake();
-        String p = "";
-        if (!Boolean.FALSE.equals(on)) {   // a sleeping TV has no window to read
-            Object root = freshRoot();
-            p = root == null ? "" : str(mPkg.invoke(root));
+        String p = Boolean.FALSE.equals(on) ? "" : window();   // a sleeping TV has no window to read
+        String[] top = p != null && p.isEmpty() ? NONE : topActivity();
+        if (p == null) {
+            p = top[0];
         }
-        String[] top = p.isEmpty() ? NONE : topActivity();
         return "{\"pkg\":" + quote(p) + ",\"ap\":" + quote(top[0]) + ",\"act\":" + quote(top[1]) + ",\"awake\":" + on + "}";
     }
 

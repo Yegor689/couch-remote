@@ -46,7 +46,6 @@ import tempfile
 import time
 import traceback
 import unicodedata
-import urllib.parse
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -82,6 +81,7 @@ KC_UP, KC_DOWN, KC_LEFT, KC_RIGHT, KC_CENTER = 19, 20, 21, 22, 23
 KC_DEL = 67
 KC_WAKEUP = 224
 KC_LIVE_TV = 170
+KC_HDMI_1 = 243       # ...246 for HDMI 4
 WAKE_WAIT = 4.0     # how long opening something waits for a sleeping TV to wake
 WAKE_SETTLE = 1.0   # then a pause: Fire OS brings up Home as it wakes, which would cover the app
 # Fire TV's home screen has no text box: its Search page has an on-screen letter grid
@@ -2041,12 +2041,15 @@ class Device:
         self.hub.broadcast_json({"t": "inputs", "list": self.inputs})
 
     async def switch_input(self, iid):
-        if iid not in {i["id"] for i in self.inputs}:
+        name = next((i["name"] for i in self.inputs if i["id"] == iid), "")
+        port = name.rpartition(" ")[2]
+        if not port.isdigit() or not 1 <= int(port) <= 4:
             return
-        uri = "content://android.media.tv/passthrough/" + urllib.parse.quote(iid, safe="")
+        # The key a universal remote sends. (Opening the input's address, Android's way, ends in Live
+        # TV's settings, and Fire OS's input player can only be opened by its own apps.)
         await self.wake_first()
-        await self.adb.shell(f"am start -a android.intent.action.VIEW -d '{uri}'", timeout=10)
-        self.say("Switched to " + next(i["name"] for i in self.inputs if i["id"] == iid))
+        self.key(KC_HDMI_1 + int(port) - 1)
+        self.say("Switched to " + name)
 
     async def load_health(self):
         """The TV tab's Status, every 5 s while it is open: through the helper (~50 ms on the TV),
@@ -4104,6 +4107,7 @@ TAILSCALE_APPS = ("/Applications/Tailscale.app", os.path.expanduser("~/Applicati
 TAILSCALE_SDK = 26    # Android 8: it doesn't run on Fire OS 5 and 6
 TAILNET = ipaddress.ip_network("100.64.0.0/10")   # the addresses Tailscale gives out
 ALLOW_WAIT = 180.0    # seconds the setup waits for "Allow" on the TV
+ASK_EVERY = 1.5       # seconds between two looks whether it was allowed
 ADDR_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,99}(:\d{1,5})?")
 
 
@@ -4336,7 +4340,7 @@ class Setup:
                 raise SetupError("The TV answers, but not to ADB. Turn ADB debugging off and on again on the TV, then try again.")
             if time.monotonic() > end:
                 raise SetupError("The TV wasn't told to allow this Mac.")
-            await asyncio.sleep(1.5)
+            await asyncio.sleep(ASK_EVERY)
         self.asking = False
         _, model = await adb.shell("getprop ro.product.manufacturer; getprop ro.product.model", timeout=15)
         self.tv = " ".join(model.split())[:60] or "the TV"
@@ -4623,7 +4627,7 @@ class Web:
         path, _, query = target.partition("?")
         params = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
         authorized = (headers.get("host") in self.hosts and
-                      secrets.compare_digest(params.get("t", ""), self.token))
+                      secrets.compare_digest(params.get("t", "").encode(), self.token.encode()))
 
         if method == "GET" and path == "/ws" and "websocket" in headers.get("upgrade", "").lower():
             if not authorized or headers.get("origin") not in self.origins:
