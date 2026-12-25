@@ -1,6 +1,4 @@
-"""Offline tests for typing on Fire TV's Search grid (no TV needed).
-
-Run:  python3 tests/test_grid_typing.py
+"""Typing on Fire TV's Search grid (no TV needed).
 
 A small stand-in for the TV ("FakeTV") moves the highlight the way the real grid
 does, including the moves between the wide bottom keys and the columns above them,
@@ -10,23 +8,10 @@ OK on a key types into a pretend search box, so tests check the text that result
 """
 import asyncio
 import itertools
-import os
 import random
-import sys
 import types
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import firetv_remote as fr  # noqa: E402
-
-failures = 0
-
-
-def check(name, cond, detail=""):
-    global failures
-    print(("PASS " if cond else "FAIL ") + name + (f"  ({detail})" if detail and not cond else ""))
-    if not cond:
-        failures += 1
-
+from common import bare_device, check, fr, run
 
 # ---- the TV's grid, as measured (positions in a 960-wide video, like the remote uses)
 
@@ -144,13 +129,7 @@ class FakeReader:
 
 
 def make_device(tv):
-    args = types.SimpleNamespace(serial=None, via="auto", home="192.0.2.10:5555",
-                                 tailscale="100.64.0.10:5555", quality="smooth", bitrate=0, fps=60)
-    hub = types.SimpleNamespace(clients=set(), sent=[], resting=False)
-    hub.broadcast_json = hub.sent.append
-    d = fr.Device(fr.Adb("/bin/false", args.home), args, hub)
-    d.w, d.h = 960, 540
-    d.fg_pkg = fr.LAUNCHER_PKG
+    d = bare_device(fr.LAUNCHER_PKG)
     d.reader = FakeReader(tv)
     d.key = lambda code, repeat=0: tv.press(code)
     d.injected = []
@@ -312,7 +291,7 @@ async def test_typing_waits_for_search_button():
           tv.text == "up" and d.dumps == 0, (tv.text, d.dumps))
 
 
-def test_other_input_forgets_the_highlight():
+async def test_other_input_forgets_the_highlight():
     tv = FakeTV()
     d = make_device(tv)
     web = types.SimpleNamespace(hub=types.SimpleNamespace(device=d))
@@ -380,27 +359,44 @@ def test_grid_dark_is_strict():
     check("missing values: not dark", not fr.grid_dark(names, even[:10]))
 
 
-async def main():
-    test_every_route_whatever_the_tv_picks()
-    await test_fast_typing_from_a_known_key()
-    await test_backspace_in_order()
-    await test_after_a_pause_one_look_at_the_picture()
-    await test_first_time_reads_screen_and_remembers_keys()
-    await test_highlight_off_the_grid()
-    await test_unknown_character_is_skipped()
-    await test_not_on_search_page()
-    await test_real_text_box_gets_text()
-    await test_lit_key_is_strict()
-    await test_typing_waits_for_search_button()
-    test_other_input_forgets_the_highlight()
-    await test_open_search_from_home_quick()
-    await test_open_search_elsewhere_presses_home()
-    await test_open_search_home_without_search_in_view()
-    await test_open_search_first_time_reads_screen()
-    test_grid_dark_is_strict()
-    print("ALL PASS" if not failures else f"{failures} FAILED")
-    return failures
+def test_no_highlight_needs_every_key():
+    """grid_dark: an answer that is empty or cut short says nothing about the letters."""
+    names = list(fr.GRID_POS)
+    check("no values, or too few: not known to be dark", not fr.grid_dark(names, []) and not fr.grid_dark(names, [10] * (len(names) - 1))
+          and fr.grid_dark(names, [10] * len(names)))
 
 
-if __name__ == "__main__":
-    sys.exit(1 if asyncio.run(main()) else 0)
+async def test_helper_types_the_key_itself():
+    """Some TVs take the helper's request as a press: that letter must not be typed twice."""
+    tv = FakeTV()
+    tv.pos = None
+    d = make_device(tv)
+    ask = d.reader.click
+
+    async def click(x, y, video_w, press=True):
+        res = await ask(x, y, video_w, press)
+        tv.press(fr.KC_CENTER)
+        return dict(res, click=1)
+    d.reader.click = click
+    await type_and_wait(d, "ok")
+    check("the helper's own press isn't repeated", tv.text == "ok", repr(tv.text))
+
+    tv = FakeTV()
+    tv.pos = None
+    d = make_device(tv)
+
+    async def other(x, y, video_w, press=True):
+        return {"found": 1, "label": "Movies", "focus": 1, "click": 0}
+    d.reader.click = other
+    await type_and_wait(d, "ok")
+    check("another item took the highlight: nothing is typed there, and it says so", tv.text == "" and not tv.keys_sent
+          and "Couldn't reach" in says(d)[-1], (tv.keys_sent, says(d)))
+
+
+run(test_every_route_whatever_the_tv_picks, test_fast_typing_from_a_known_key, test_backspace_in_order,
+    test_after_a_pause_one_look_at_the_picture, test_first_time_reads_screen_and_remembers_keys, test_highlight_off_the_grid,
+    test_unknown_character_is_skipped, test_not_on_search_page, test_real_text_box_gets_text,
+    test_lit_key_is_strict, test_typing_waits_for_search_button, test_other_input_forgets_the_highlight,
+    test_open_search_from_home_quick, test_open_search_elsewhere_presses_home, test_open_search_home_without_search_in_view,
+    test_open_search_first_time_reads_screen, test_grid_dark_is_strict, test_helper_types_the_key_itself,
+    test_no_highlight_needs_every_key)

@@ -1,6 +1,4 @@
-"""Offline tests for the guided setup (no TV and no internet needed).
-
-Run:  python3 tests/test_setup.py
+"""The guided setup (no TV and no internet needed).
 
 A made-up adb plays the TV: it says "unauthorized" until its file says the question was answered.
 Checks addresses and the networks searched, that a new Mac waits for the setup, finding and allowing
@@ -13,18 +11,16 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import types
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
-import firetv_remote as fr  # noqa: E402
+from common import check, fr, run
 
 TMP = tempfile.mkdtemp()
 fr.TV_FILE = os.path.join(TMP, ".tv.json")      # not the real ones
 fr.ADB_DIR = os.path.join(TMP, ".adb")
 fr.HERE = TMP
+fr.ASK_EVERY = 0.2
 fr.log = lambda *a, **k: None
 STATE = os.path.join(TMP, "state")              # what the made-up TV answers to get-state
 CALLS = os.path.join(TMP, "calls")
@@ -40,14 +36,6 @@ case "$1" in
 esac
 """)
 os.chmod(FAKE_ADB, 0o755)
-failures = 0
-
-
-def check(name, cond, detail=""):
-    global failures
-    print(("PASS " if cond else "FAIL ") + name + (f"  ({detail})" if detail and not cond else ""))
-    if not cond:
-        failures += 1
 
 
 def put(path, text):
@@ -301,7 +289,7 @@ def test_page():
     if not node:
         print("SKIP the page's steps: node not found")
         return
-    src = open(os.path.join(HERE, "..", "firetv_remote.py"), encoding="utf-8").read()
+    src = fr.PAGE
     js = (src[src.index("const KEY = {"):src.index('let drawn = "";')]
           + src[src.index("let su = null, suView"):src.index("function showSetup()")])
     r = subprocess.run([node, "-e", "const escHtml = s => String(s).replace(/</g, '&lt;'), ICONS = {}, sent = [], picked = [], store = {};"
@@ -341,18 +329,8 @@ def test_page():
     check("the page's steps", r.returncode == 0 and "FAIL" not in r.stdout and r.stdout.count("PASS") == 19, r.stderr[-400:])
 
 
-async def main():
-    await test_addresses()
-    await asyncio.gather(test_waits())
-    await test_use()
-    await test_find()
-    await test_downloads()
-    await test_tailscale()
-    await test_chatty_tv()
+def tidy_up():
+    shutil.rmtree(TMP, ignore_errors=True)
 
-asyncio.run(main())
-test_remotes()
-test_page()
-shutil.rmtree(TMP, ignore_errors=True)
-print("all passed" if not failures else f"{failures} FAILED")
-sys.exit(1 if failures else 0)
+
+run(test_addresses, test_waits, test_use, test_find, test_downloads, test_tailscale, test_chatty_tv, test_remotes, test_page, tidy_up)
