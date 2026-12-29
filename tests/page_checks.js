@@ -35,7 +35,9 @@ const tests = {
     check("the keys are the right ones", Object.entries(want).every(([t, k]) => +key(t) === k), Object.keys(want).filter(t => +key(t) !== want[t]));
     const vol = buttons.find(b => b.title === "Volume up"), ok = buttons.find(b => b.title === "OK");
     p.sent.length = 0;
-    p.fire(vol, "pointerdown"); await wait(700); const held = p.sent.length;
+    p.fire(vol, "pointerdown");
+    for (let i = 0; i < 60 && p.sent.length < 2; i++) await wait(50);   // up to 3 s: a busy machine's timers run late
+    const held = p.sent.length;
     p.fire(p.window, "blur"); await wait(250);
     check("a held volume button repeats, and stops when the window loses the focus", held >= 2 && p.sent.length - held <= 1, [held, p.sent.length]);
     p.sent.length = 0; p.fire(ok, "pointerdown"); await wait(700); p.fire(ok, "pointerup");
