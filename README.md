@@ -1,5 +1,7 @@
 # Couch Remote
 
+[![Tests](https://github.com/Yegor689/couch-remote/actions/workflows/tests.yml/badge.svg)](https://github.com/Yegor689/couch-remote/actions/workflows/tests.yml)
+
 Control a Fire TV from your Mac, and see its screen while you do. Click on what you see, type with the Mac's keyboard, or use the remote drawn next to the picture. No app to install on the TV, and no account.
 
 ![The TV's picture in a window, with the remote next to it](docs/demo.png)
@@ -101,9 +103,28 @@ To update, run `git pull` and `./install` again in the `couch-remote` folder. To
 
 `ftv help` lists the commands. To type just `ftv`, link that file into a folder on your PATH.
 
+## How it works
+
+```mermaid
+flowchart LR
+    A[Mac app] <-->|local connection with a token| S[Server on the Mac]
+    C[ftv in Terminal] --> S
+    S <-->|ADB, home network or Tailscale| T[Fire TV]
+    T --> V[Picture and sound]
+    T --> H[Helper that reads the screen]
+```
+
+- **The server** is one Python file that uses only the standard library, so there is nothing to install with pip.
+- **The picture** is encoded on the TV by a small x264 program, which was faster on the test TV than the TV's own encoder.
+- **Clicking** works on screens that ignore touches: a helper on the TV reads what is on the screen, and the server moves the selection there with the arrow keys.
+
 ## Working on it
 
 `./install --here` runs the server from this folder. `dev/check` runs all tests (no TV needed), and `dev/restart` loads your changes. How everything works, and what was measured, is in [specifications.md](specifications.md). [tv-map.md](tv-map.md) describes the TV's own menus.
+
+## How it was made
+
+The idea and the project are Yegor's. The code was developed with Claude Code as an AI coding assistant, and the commits name it as co-author. Parts by others are listed under License.
 
 ## License
 
